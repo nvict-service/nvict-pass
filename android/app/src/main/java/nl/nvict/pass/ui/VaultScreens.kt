@@ -187,7 +187,7 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
             LazyColumn(
                 Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 88.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(listSpacing().dp),
             ) {
                 items(subgroups, key = { "g" + it.uuid }) { group ->
                     GroupCard(group, onClick = { vm.openGroup(group.uuid) }, onMenu = { groupMenu = group })
@@ -299,7 +299,8 @@ private fun GroupCard(group: GroupItem, onClick: () -> Unit, onMenu: () -> Unit)
         ListItem(
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             leadingContent = {
-                Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(NVictColors.Purple),
+                val keepass = groupIconOrNull(group)
+                if (keepass != null) keepass() else Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(NVictColors.Purple),
                     contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.Folder, null, tint = Color.White)
                 }
@@ -337,46 +338,62 @@ internal fun Avatar(title: String, size: Int = 42) {
     }
 }
 
+/** Ruimte tussen de kaarten in de lijst, volgens de gekozen dichtheid. */
+@Composable
+private fun listSpacing(): Int = when (LocalAppearance.current.density) {
+    "compact" -> 3
+    "comfortable" -> 10
+    else -> 6
+}
+
 @Composable
 private fun EntryCard(item: EntryItem, showGroup: Boolean, onClick: () -> Unit, onCopy: () -> Unit) {
+    val look = LocalAppearance.current
+    val (iconSize, vertical) = when (look.density) {
+        "compact" -> 32 to 6
+        "comfortable" -> 50 to 16
+        else -> 42 to 11
+    }
+    val sub = when (look.details) {
+        "username" -> item.username
+        "website" -> hostOf(item.url)
+        "none" -> ""
+        else -> listOf(item.username, hostOf(item.url)).filter { it.isNotBlank() }.joinToString("  ·  ")
+    }
     Card(
         Modifier.fillMaxWidth().clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(if (look.density == "compact") 10.dp else 14.dp),
     ) {
-        ListItem(
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            leadingContent = { Avatar(item.title) },
-            headlineContent = {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = vertical.dp, bottom = vertical.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            EntryIcon(item, iconSize)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
                 Text(item.title.ifBlank { T("(zonder titel)", "(untitled)") }, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            },
-            supportingContent = {
-                Column {
-                    val sub = listOf(item.username, hostOf(item.url)).filter { it.isNotBlank() }.joinToString("  ·  ")
-                    if (sub.isNotEmpty()) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (showGroup && item.groupPath.isNotEmpty()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Folder, null, modifier = Modifier.size(14.dp), tint = NVictColors.Purple)
-                            Spacer(Modifier.width(4.dp))
-                            Text(item.groupPath, style = MaterialTheme.typography.bodySmall, color = NVictColors.Purple,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                    style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (sub.isNotBlank()) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (showGroup && item.groupPath.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Folder, null, modifier = Modifier.size(14.dp), tint = NVictColors.Purple)
+                        Spacer(Modifier.width(4.dp))
+                        Text(item.groupPath, style = MaterialTheme.typography.bodySmall, color = NVictColors.Purple,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-            },
-            trailingContent = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (item.attachments.isNotEmpty()) Icon(Icons.Default.AttachFile, null, modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (item.password.isNotEmpty()) {
-                        IconButton(onClick = onCopy) { Icon(Icons.Default.ContentCopy, T("Kopieer wachtwoord", "Copy password")) }
-                    }
-                }
-            },
-        )
+            }
+            if (item.attachments.isNotEmpty()) Icon(Icons.Default.AttachFile, null, modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (item.password.isNotEmpty()) {
+                IconButton(onClick = onCopy) { Icon(Icons.Default.ContentCopy, T("Kopieer wachtwoord", "Copy password")) }
+            } else {
+                Spacer(Modifier.width(12.dp))
+            }
+        }
     }
 }
 
@@ -433,7 +450,7 @@ internal fun DetailScreen(vm: MainViewModel, state: UiState, uuid: UUID, onCopy:
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Avatar(item.title, 52)
+                EntryIcon(item, 52)
                 Spacer(Modifier.width(14.dp))
                 Column {
                     Text(item.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -552,6 +569,9 @@ internal fun EditScreen(vm: MainViewModel, state: UiState, uuid: UUID?) {
     var group by remember { mutableStateOf(existing?.groupUuid ?: state.currentGroup ?: root?.uuid) }
     var pickingGroup by remember { mutableStateOf(false) }
     var editingField by remember { mutableStateOf<Int?>(null) }
+    var icon by rememberSaveable { mutableStateOf<Int?>(null) }   // null = ongewijzigd
+    var pickingIcon by remember { mutableStateOf(false) }
+    val showIcon = LocalAppearance.current.icons == "keepass"
     var error by remember { mutableStateOf("") }
     var generator by remember { mutableStateOf(false) }
     val back = { if (uuid != null) vm.showDetail(uuid) else vm.showEntries() }
@@ -568,9 +588,19 @@ internal fun EditScreen(vm: MainViewModel, state: UiState, uuid: UUID?) {
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            OutlinedTextField(title, { title = it; error = "" }, label = { Text(T("Titel", "Title")) },
-                placeholder = { Text(T("Bijvoorbeeld: Bank, Gmail, Netflix", "For example: Bank, Gmail, Netflix")) },
-                singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (showIcon) {
+                    Box(Modifier.clip(RoundedCornerShape(12.dp)).clickable { pickingIcon = true }.padding(top = 6.dp, end = 10.dp)) {
+                        KeePassIcon(icon ?: existing?.icon ?: 0, if (icon == null) existing?.customIcon else null, 48)
+                    }
+                }
+                OutlinedTextField(title, { title = it; error = "" }, label = { Text(T("Titel", "Title")) },
+                    placeholder = { Text(T("Bijvoorbeeld: Bank, Gmail, Netflix", "For example: Bank, Gmail, Netflix")) },
+                    singleLine = true, modifier = Modifier.weight(1f))
+            }
+            if (pickingIcon) {
+                IconPickerDialog(icon ?: existing?.icon ?: 0, onPick = { icon = it; pickingIcon = false }, onDismiss = { pickingIcon = false })
+            }
             OutlinedTextField(username, { username = it }, label = { Text(T("Gebruikersnaam", "Username")) },
                 singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false))
@@ -629,7 +659,7 @@ internal fun EditScreen(vm: MainViewModel, state: UiState, uuid: UUID?) {
                         if (it.isNotEmpty() && !it.contains("://") && !it.startsWith("androidapp:")) "https://$it" else it
                     }
                     vm.save(uuid, title.trim(), username.trim(), password, fixedUrl, notes,
-                        fields.map { it.copy(name = it.name.trim()) }, group)
+                        fields.map { it.copy(name = it.name.trim()) }, group, icon)
                 }
             }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text(T("Opslaan", "Save")) }
         }

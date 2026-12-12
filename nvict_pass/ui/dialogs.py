@@ -5,13 +5,13 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtCore import QSize, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
-    QPushButton, QRadioButton, QSlider, QSpinBox, QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout,
-    QWidget,
+    QPushButton, QRadioButton, QSlider, QSpinBox, QTableWidget, QTableWidgetItem, QTextBrowser, QToolButton,
+    QVBoxLayout, QWidget,
 )
 
 import version
@@ -19,6 +19,8 @@ import version
 from ..core import cloud, generator, keyfile as keyfilemod, strength
 from ..core.settings import Settings
 from ..core.vault import CustomField
+from . import look, theme
+from ..core.icons import KEEPASS_ICONS
 from .i18n import T
 from .resources import resource_path
 from .widgets import PasswordEdit, StrengthBar, label, primary
@@ -136,6 +138,8 @@ class EntryDialog(QDialog):
     def __init__(self, parent=None, entry=None, clipboard=None, groups=None, group: str | None = None):
         super().__init__(parent)
         self._clipboard = clipboard
+        self._icon: int | None = None          # None = ongewijzigd
+        self._entry = entry
         self.setWindowTitle(T("Item bewerken", "Edit item") if entry else T("Nieuw item", "New item"))
         self.setMinimumWidth(600)
         layout = QVBoxLayout(self)
@@ -157,7 +161,18 @@ class EntryDialog(QDialog):
             self.group.addItem(text, g.uuid)
         self.notes = QPlainTextEdit()
         self.notes.setFixedHeight(80)
-        form.addRow(T("Titel", "Title"), self.title)
+        if look.keepass_mode():
+            title_row = QHBoxLayout()
+            self.icon_button = QToolButton()
+            self.icon_button.setToolTip(T("Pictogram kiezen", "Choose icon"))
+            self.icon_button.setIconSize(QSize(28, 28))
+            self.icon_button.clicked.connect(self._pick_icon)
+            self._show_icon()
+            title_row.addWidget(self.icon_button)
+            title_row.addWidget(self.title, 1)
+            form.addRow(T("Titel", "Title"), title_row)
+        else:
+            form.addRow(T("Titel", "Title"), self.title)
         form.addRow(T("Gebruikersnaam", "Username"), self.username)
         form.addRow(T("Wachtwoord", "Password"), self.password)
         form.addRow("", self.strength)
@@ -204,6 +219,22 @@ class EntryDialog(QDialog):
         if group:
             self.group.setCurrentIndex(max(0, self.group.findData(group)))
         self.title.setFocus()
+
+    def _show_icon(self):
+        if self._icon is not None:
+            pix = look.keepass_icon(self._icon, "", 28)
+        elif self._entry is not None:
+            pix = look.keepass_icon(self._entry.icon, self._entry.custom_icon, 28)
+        else:
+            pix = look.keepass_icon(0, "", 28)
+        self.icon_button.setIcon(QIcon(pix))
+
+    def _pick_icon(self):
+        current = self._icon if self._icon is not None else (self._entry.icon if self._entry else 0)
+        dialog = IconPickerDialog(self, current)
+        if dialog.exec() and dialog.chosen is not None:
+            self._icon = dialog.chosen
+            self._show_icon()
 
     def _add_field(self, name: str, value: str, protected: bool):
         r = self.fields.rowCount()
@@ -258,7 +289,38 @@ class EntryDialog(QDialog):
             "password": self.password.text(), "url": self.url.text().strip(),
             "notes": self.notes.toPlainText(), "fields": self._field_values(),
             "group": self.group.currentData() if self.group.count() else None,
+            "icon": self._icon,
         }
+
+
+class IconPickerDialog(QDialog):
+    """Kiezen uit de standaardpictogrammen van KeePass (zelfde nummers als KeePass en de Android-app)."""
+
+    def __init__(self, parent, current: int):
+        super().__init__(parent)
+        self.setWindowTitle(T("Pictogram kiezen", "Choose icon"))
+        self.chosen: int | None = None
+        layout = QVBoxLayout(self)
+        grid = QGridLayout()
+        grid.setSpacing(6)
+        for index in range(len(KEEPASS_ICONS)):
+            button = QToolButton()
+            button.setIcon(QIcon(look.keepass_icon(index, "", 32)))
+            button.setIconSize(QSize(32, 32))
+            button.setCheckable(True)
+            button.setChecked(index == current)
+            button.setStyleSheet(f"QToolButton:checked {{ border: 2px solid {theme.colors()['ACCENT']}; }}")
+            button.clicked.connect(lambda _=False, i=index: self._pick(i))
+            grid.addWidget(button, index // 10, index % 10)
+        layout.addLayout(grid)
+        close = QDialogButtonBox()
+        close.addButton(QPushButton(T("Annuleren", "Cancel")), QDialogButtonBox.ButtonRole.RejectRole)
+        close.rejected.connect(self.reject)
+        layout.addWidget(close)
+
+    def _pick(self, index: int):
+        self.chosen = index
+        self.accept()
 
 
 class TrashDialog(QDialog):
@@ -291,7 +353,8 @@ class TrashDialog(QDialog):
         row.addStretch(1)
         row.addWidget(self.b_empty)
         layout.addLayout(row)
-        close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        close = QDialogButtonBox()
+        close.addButton(QPushButton(T("Sluiten", "Close")), QDialogButtonBox.ButtonRole.RejectRole)
         close.rejected.connect(self.reject)
         layout.addWidget(close)
         self.set_items(items)
@@ -507,21 +570,69 @@ class SettingsDialog(QDialog):
         self.setMinimumWidth(480)
         self.settings = settings
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        layout.addWidget(label(T("Taal en uiterlijk", "Language and appearance"), "section"))
+        looks = QFormLayout()
 
         self.language = QComboBox()
         for code, text in (("auto", T("Automatisch (Windows)", "Automatic (Windows)")),
                            ("nl", "Nederlands"), ("en", "English")):
             self.language.addItem(text, code)
         self.language.setCurrentIndex(max(0, self.language.findData(settings.language)))
-        form.addRow(T("Taal", "Language"), self.language)
+        looks.addRow(T("Taal", "Language"), self.language)
 
-        self.theme = QComboBox()
-        for code, text in (("system", T("Zoals Windows", "Like Windows")), ("light", T("Licht", "Light")),
-                           ("dark", T("Donker", "Dark"))):
-            self.theme.addItem(text, code)
-        self.theme.setCurrentIndex(max(0, self.theme.findData(settings.theme)))
-        form.addRow(T("Thema", "Theme"), self.theme)
+        def combo(options, current):
+            box = QComboBox()
+            for code, text in options:
+                box.addItem(text, code)
+            box.setCurrentIndex(max(0, box.findData(current)))
+            return box
+
+        self.theme = combo((("system", T("Zoals Windows", "Like Windows")), ("light", T("Licht", "Light")),
+                            ("dark", T("Donker", "Dark")), ("black", T("Echt zwart", "True black"))), settings.theme)
+        looks.addRow(T("Thema", "Theme"), self.theme)
+
+        accents = QHBoxLayout()
+        accents.setSpacing(8)
+        self.accent = QButtonGroup(self)
+        self.accent.setExclusive(True)
+        for code, (nl, en, light_color, dark_color) in theme.ACCENTS.items():
+            button = QToolButton()
+            button.setCheckable(True)
+            button.setFixedSize(30, 30)
+            button.setToolTip(T(nl, en))
+            button.setProperty("accent", code)
+            button.setStyleSheet(
+                f"QToolButton {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {light_color}, stop:1 {dark_color});"
+                f" border-radius: 15px; border: 2px solid transparent; }}"
+                f" QToolButton:checked {{ border: 3px solid {theme.colors()['TEXT']}; }}")
+            button.setChecked(code == settings.accent)
+            self.accent.addButton(button)
+            accents.addWidget(button)
+        if self.accent.checkedButton() is None:
+            self.accent.buttons()[0].setChecked(True)
+        accents.addStretch(1)
+        looks.addRow(T("Accentkleur", "Accent colour"), accents)
+
+        self.text_size = combo((("small", T("Klein", "Small")), ("normal", T("Normaal", "Normal")),
+                                ("large", T("Groot", "Large")), ("xlarge", T("Extra groot", "Extra large"))), settings.text_size)
+        looks.addRow(T("Tekstgrootte", "Text size"), self.text_size)
+        self.density = combo((("compact", T("Compact (meer regels in beeld)", "Compact (more rows on screen)")),
+                              ("normal", T("Normaal", "Normal")),
+                              ("comfortable", T("Ruim (grotere pictogrammen)", "Spacious (larger icons)"))), settings.density)
+        looks.addRow(T("Lijst", "List"), self.density)
+        self.details = combo((("both", T("Gebruikersnaam en website", "Username and website")),
+                              ("username", T("Alleen gebruikersnaam", "Username only")),
+                              ("website", T("Alleen website", "Website only")),
+                              ("none", T("Alleen de titel", "Title only"))), settings.list_details)
+        looks.addRow(T("Kolommen", "Columns"), self.details)
+        self.icon_style = combo((("letter", T("Gekleurd rondje met letter", "Coloured circle with letter")),
+                                 ("keepass", T("Pictogram uit KeePass (kiezen bij Bewerken)", "Icon from KeePass (choose when editing)"))),
+                                settings.icon_style)
+        looks.addRow(T("Pictogrammen", "Icons"), self.icon_style)
+        layout.addLayout(looks)
+
+        layout.addWidget(label(T("Beveiliging", "Security"), "section"))
+        form = QFormLayout()
 
         self.autolock = QSpinBox()
         self.autolock.setRange(0, 240)
@@ -556,14 +667,20 @@ class SettingsDialog(QDialog):
         self.updates.setChecked(settings.check_updates)
         form.addRow("", self.updates)
         layout.addLayout(form)
-        layout.addWidget(label(T("Taal en thema worden na herstarten van NVict Pass volledig toegepast.",
-                                 "Language and theme are fully applied after restarting NVict Pass."), "muted"))
+        layout.addWidget(label(T("Een andere taal wordt na herstarten van NVict Pass volledig toegepast.",
+                                 "A different language is fully applied after restarting NVict Pass."), "muted"))
         layout.addWidget(_buttons(self, T("Opslaan", "Save")))
 
     def accept(self):
         s = self.settings
         s.language = self.language.currentData()
         s.theme = self.theme.currentData()
+        checked = self.accent.checkedButton()
+        s.accent = checked.property("accent") if checked is not None else "blue"
+        s.text_size = self.text_size.currentData()
+        s.density = self.density.currentData()
+        s.list_details = self.details.currentData()
+        s.icon_style = self.icon_style.currentData()
         s.autolock_minutes = self.autolock.value()
         s.clipboard_seconds = self.clipboard.value()
         if self.hello_days.value() > 0:

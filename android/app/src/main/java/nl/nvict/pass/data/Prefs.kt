@@ -40,6 +40,25 @@ class Prefs(context: Context) {
         get() = prefs.getString("autofill_group", "") ?: ""
         set(value) = prefs.edit().putString("autofill_group", value).apply()
 
+    /** Weergave (thema, accentkleur, lijst, tekstgrootte, pictogrammen). */
+    var appearance: Appearance
+        get() = Appearance(
+            theme = prefs.getString("look_theme", null) ?: "system",
+            accent = prefs.getString("look_accent", null) ?: "blue",
+            density = prefs.getString("look_density", null) ?: "normal",
+            textSize = prefs.getString("look_text", null) ?: "normal",
+            details = prefs.getString("look_details", null) ?: "both",
+            icons = prefs.getString("look_icons", null) ?: "letter",
+        )
+        set(value) = prefs.edit()
+            .putString("look_theme", value.theme)
+            .putString("look_accent", value.accent)
+            .putString("look_density", value.density)
+            .putString("look_text", value.textSize)
+            .putString("look_details", value.details)
+            .putString("look_icons", value.icons)
+            .apply()
+
     /** Recent geopende databases, meest recente eerst. */
     fun recent(): List<RecentDatabase> {
         val raw = prefs.getString("recent", null) ?: return emptyList()

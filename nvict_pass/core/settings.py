@@ -22,7 +22,12 @@ class RecentDatabase:
 @dataclass
 class Settings:
     language: str = "auto"       # auto / nl / en
-    theme: str = "system"        # system / light / dark
+    theme: str = "system"        # system / light / dark / black (echt zwart)
+    accent: str = "blue"         # blue / purple / green / orange / red / graphite (zelfde als Android)
+    text_size: str = "normal"    # small / normal / large / xlarge
+    density: str = "normal"      # compact / normal / comfortable (hoogte van de regels in de lijst)
+    list_details: str = "both"   # welke kolommen naast de titel: both / username / website / none
+    icon_style: str = "letter"   # letter (gekleurd rondje) / keepass (pictogram uit de database)
     autolock_minutes: int = 5    # 0 = nooit
     clipboard_seconds: int = 30
     hello_days: int = 7          # 0 = nooit meer om het hoofdwachtwoord vragen

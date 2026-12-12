@@ -13,6 +13,11 @@ NVict Pass voor Windows (map `nvict_pass/` in deze repo), KeePass, KeePassXC en 
   **nooit**) weer het hoofdwachtwoord.
 - **Groepen**: de mappen van een KeePass-database (ook genest) met een broodkruimelpad; groepen maken, hernoemen,
   verplaatsen en verwijderen.
+- **Uiterlijk** (Instellingen › Uiterlijk, per toestel, meteen zichtbaar): thema zoals het toestel / licht / donker /
+  echt zwart; accentkleur (NVict-blauw, paars, groen, oranje, rood, grafiet, of vanaf Android 12 de kleuren van de
+  achtergrond); tekstgrootte; lijst compact / normaal / ruim; wat onder de titel staat; pictogrammen als gekleurd
+  rondje of uit KeePass (standaard of eigen afbeelding; standaardpictogram kiezen bij Bewerken). Code: `data/Appearance.kt`
+  (`Look`), `ui/Theme.kt`, `ui/EntryIcons.kt`, `ui/AppearanceSettings.kt`.
 - **Prullenbak** (Menu › Prullenbak): verwijderde items en groepen terugzetten naar hun oude groep, definitief
   verwijderen of de prullenbak legen. Dezelfde prullenbak als in KeePass en op Windows.
 - **Duidelijke lijst**: kaarten met een gekleurd rondje met de eerste letter (zelfde kleur als op Windows), groepen

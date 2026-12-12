@@ -45,7 +45,7 @@ def main() -> int:
         folder = os.path.join(QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath))
         if translator.load(QLocale("nl_NL"), "qtbase", "_", folder):
             app.installTranslator(translator)
-    theme.apply(app, settings.theme)
+    theme.apply(app, settings.theme, settings.accent, settings.text_size)
 
     initial = next((a for a in sys.argv[1:] if a.lower().endswith(".kdbx")), None)
     window = MainWindow(settings, initial)

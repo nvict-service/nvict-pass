@@ -1,0 +1,139 @@
+# -*- coding: utf-8 -*-
+"""Weergave van de lijst: pictogrammen per item en de gekozen dichtheid en kolommen.
+
+Gelijk aan Android: gekleurd rondje met letter, of het pictogram uit KeePass (standaard of eigen afbeelding).
+"""
+from __future__ import annotations
+
+from typing import Callable
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPixmap
+
+from ..core.icons import FOLDER_ICON, symbol
+from . import theme
+
+#: hoogte van een regel en grootte van het pictogram per dichtheid
+ROWS = {"compact": (30, 20), "normal": (42, 28), "comfortable": (56, 40)}
+
+_state = {"density": "normal", "details": "both", "icons": "letter"}
+_loader: Callable[[str], bytes | None] | None = None
+_cache: dict[tuple, QPixmap] = {}
+
+
+def set_look(settings, loader: Callable[[str], bytes | None] | None = None) -> None:
+    """Neemt de keuzes uit de instellingen over; ``loader`` geeft de afbeelding van een eigen pictogram."""
+    global _loader
+    _state.update(density=settings.density, details=settings.list_details, icons=settings.icon_style)
+    _loader = loader
+    _cache.clear()
+
+
+def density() -> str:
+    return _state["density"]
+
+
+def details() -> str:
+    return _state["details"]
+
+
+def keepass_mode() -> bool:
+    return _state["icons"] == "keepass"
+
+
+def row_sizes() -> tuple[int, int]:
+    return ROWS.get(_state["density"], ROWS["normal"])
+
+
+AVATAR_COLORS = ["#10a2dd", "#8559a5", "#28a745", "#e67e22", "#d13438", "#00897b", "#3f51b5", "#c2185b"]
+_avatar_cache: dict[tuple[str, str, int], QPixmap] = {}
+
+
+def avatar(title: str, size: int = 28) -> QPixmap:
+    """Gekleurd rondje met de eerste letter: zo is elk item in één oogopslag te herkennen (zoals op Android)."""
+    text = (title or "").strip()
+    letter = next((ch.upper() for ch in text if ch.isalnum()), "?")
+    color = AVATAR_COLORS[_java_hash(text.lower()) % len(AVATAR_COLORS)]
+    key = (letter, color, size)
+    if key in _avatar_cache:
+        return _avatar_cache[key]
+    ratio = 2
+    pix = QPixmap(size * ratio, size * ratio)
+    pix.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setBrush(QColor(color))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.drawEllipse(0, 0, size * ratio, size * ratio)
+    font = QFont(theme.FONT_FAMILY)
+    font.setBold(True)
+    font.setPixelSize(int(size * ratio * 0.48))
+    painter.setFont(font)
+    painter.setPen(QColor("#ffffff"))
+    painter.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, letter)
+    painter.end()
+    pix.setDevicePixelRatio(ratio)
+    _avatar_cache[key] = pix
+    return pix
+
+
+def _java_hash(text: str) -> int:
+    """Zelfde kleur als op Android (String.hashCode van Java)."""
+    h = 0
+    for ch in text:
+        h = (31 * h + ord(ch)) & 0xFFFFFFFF
+    return h if h < 0x80000000 else h - 0x100000000
+
+
+def keepass_icon(icon: int, custom: str = "", size: int = 28) -> QPixmap:
+    """Pictogram uit KeePass op een afgerond vlak in de accentkleur: eigen afbeelding of standaardsymbool."""
+    background = theme.colors()["HOVER"]
+    key = (icon, custom, size, background)
+    if key in _cache:
+        return _cache[key]
+    image = QImage()
+    if custom and _loader is not None:
+        try:
+            data = _loader(custom)
+        except Exception:
+            data = None
+        if data:
+            image.loadFromData(data)
+    ratio = 2
+    full = size * ratio
+    pix = QPixmap(full, full)
+    pix.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(0, 0, full, full), full * 0.26, full * 0.26)
+    painter.fillPath(path, QColor(background))
+    if not image.isNull():
+        inner = int(full * 0.72)
+        scaled = image.scaled(inner, inner, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        painter.drawImage((full - scaled.width()) // 2, (full - scaled.height()) // 2, scaled)
+    else:
+        font = QFont("Segoe UI Emoji")
+        font.setPixelSize(int(full * 0.5))
+        painter.setFont(font)
+        painter.setPen(QColor(theme.colors()["TEXT"]))
+        painter.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, symbol(icon))
+    painter.end()
+    pix.setDevicePixelRatio(ratio)
+    _cache[key] = pix
+    return pix
+
+
+def entry_icon(entry, size: int = 28) -> QPixmap:
+    """Pictogram van een item volgens de gekozen weergave."""
+    if keepass_mode():
+        return keepass_icon(getattr(entry, "icon", 0), getattr(entry, "custom_icon", ""), size)
+    return avatar(entry.title, size)
+
+
+def group_icon(group, size: int = 20) -> QPixmap | None:
+    """Pictogram van een groep in de KeePass-weergave; None = de gewone map tonen."""
+    if not keepass_mode() or (group.icon == FOLDER_ICON and not group.custom_icon):
+        return None
+    return keepass_icon(group.icon, group.custom_icon, size)

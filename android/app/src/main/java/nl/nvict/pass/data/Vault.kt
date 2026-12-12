@@ -67,6 +67,10 @@ data class EntryItem(
     val groupUuid: UUID? = null,
     /** Pad van de groep zonder de hoofdgroep, bv. "Werk / Klanten"; leeg = hoofdgroep. */
     val groupPath: String = "",
+    /** Standaardpictogram van KeePass (0-68). */
+    val icon: Int = 0,
+    /** Eigen pictogram uit de database (zie [Vault.customIcon]); voor dit item gaat het voor [icon]. */
+    val customIcon: UUID? = null,
 )
 
 /** Iets in de prullenbak: een item of een hele groep. */
@@ -86,6 +90,8 @@ data class GroupItem(
     val depth: Int,
     val entryCount: Int,
     val groupCount: Int,
+    val icon: Int = 48,
+    val customIcon: UUID? = null,
 )
 
 /** Wachtwoord en (optioneel) sleutelbestand: alles wat nodig is om te ontgrendelen. */
@@ -136,7 +142,8 @@ class Vault private constructor(
         val out = mutableListOf<GroupItem>()
         walk { group, path, depth ->
             out.add(GroupItem(group.uuid, group.name, parentOf(group.uuid), path, depth,
-                group.entries.size, group.groups.count { it.uuid != recycleBin }))
+                group.entries.size, group.groups.count { it.uuid != recycleBin },
+                group.icon.ordinal, group.customIconUuid?.takeIf { it in db.content.meta.customIcons }))
         }
         return out
     }
@@ -181,20 +188,26 @@ class Vault private constructor(
 
     // ------------------------------------------------------------- items
 
+    /** De afbeelding (PNG e.d.) van een eigen pictogram uit de database. */
+    fun customIcon(uuid: UUID): ByteArray? = db.content.meta.customIcons[uuid]?.data
+
     fun add(group: UUID?, title: String, username: String, password: String, url: String,
-            notes: String = "", fields: List<CustomField> = emptyList()): UUID {
+            notes: String = "", fields: List<CustomField> = emptyList(), icon: Int = 0): UUID {
         val target = group?.takeIf { findGroup(it) != null } ?: rootUuid
-        val entry = Entry(uuid = UUID.randomUUID(), fields = buildFields(title, username, password, url, notes, fields))
+        val entry = Entry(uuid = UUID.randomUUID(), icon = iconOf(icon),
+            fields = buildFields(title, username, password, url, notes, fields))
         db = db.modifyGroup(target) { copy(entries = entries + entry) }
         save()
         return entry.uuid
     }
 
+    /** [icon] = nieuw standaardpictogram (vervangt ook een eigen pictogram); null = ongewijzigd. */
     fun update(uuid: UUID, title: String, username: String, password: String, url: String,
-               notes: String, fields: List<CustomField>, group: UUID?) {
+               notes: String, fields: List<CustomField>, group: UUID?, icon: Int? = null) {
         val current = get(uuid) ?: throw StorageException(T("Dit item bestaat niet meer.", "This item no longer exists."))
+        val iconChanged = icon != null && (icon != current.icon || current.customIcon != null)
         val changed = current.title != title || current.username != username || current.password != password ||
-            current.url != url || current.notes != notes || current.fields != fields
+            current.url != url || current.notes != notes || current.fields != fields || iconChanged
         val moved = group != null && group != current.groupUuid && findGroup(group) != null
         if (!changed && !moved) return
         if (changed) {
@@ -203,6 +216,8 @@ class Vault private constructor(
                 withHistory {
                     copy(
                         fields = buildFields(title, username, password, url, notes, fields),
+                        icon = if (iconChanged) iconOf(icon!!) else this.icon,
+                        customIconUuid = if (iconChanged) null else customIconUuid,
                         times = (times ?: TimeData.create(now)).copy(lastModificationTime = now, lastAccessTime = now),
                     )
                 }
@@ -459,6 +474,8 @@ class Vault private constructor(
             attachments = attachments,
             groupUuid = group,
             groupPath = path,
+            icon = icon.ordinal,
+            customIcon = customIconUuid?.takeIf { it in db.content.meta.customIcons },
         )
     }
 
@@ -466,6 +483,8 @@ class Vault private constructor(
         const val APP_FIELD = "AndroidApp"
         /** Waar iets in de prullenbak vandaan kwam (naast PreviousParentGroup, dat alleen KDBX 4.1 bewaart). */
         const val PREVIOUS_PARENT = "NVictPass.PreviousParent"
+        private fun iconOf(index: Int): PredefinedIcon =
+            PredefinedIcon.entries.getOrElse(index) { PredefinedIcon.Key }
         private fun parseUuid(text: String): UUID? = try { UUID.fromString(text) } catch (_: Exception) { null }
         private const val ARGON2_MEMORY = 67_108_864UL // 64 MiB
         private const val ARGON2_ITERATIONS = 5UL

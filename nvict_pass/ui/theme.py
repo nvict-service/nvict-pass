@@ -16,12 +16,30 @@ DARK = {
     "SUCCESS": "#3ccf5e", "WARNING": "#ffa53a", "ERROR": "#ff6b6e", "HOVER": "#203640",
 }
 
+BLACK = dict(DARK, BG="#000000", CARD="#121212", BORDER="#2a2a2a", MUTED="#9a9a9a")
+
+#: accentkleuren, gelijk aan Android: (naam NL, naam EN, licht, donker = op een donkere achtergrond)
+ACCENTS = {
+    "blue": ("NVict-blauw", "NVict blue", "#10a2dd", "#10a2dd"),
+    "purple": ("Paars", "Purple", "#8559a5", "#a77fc6"),
+    "green": ("Groen", "Green", "#23884c", "#3cbf72"),
+    "orange": ("Oranje", "Orange", "#d2690a", "#f28c28"),
+    "red": ("Rood", "Red", "#d13438", "#ff6b6e"),
+    "graphite": ("Grafiet", "Graphite", "#5f6b7a", "#9aa6b4"),
+}
+TEXT_SCALE = {"small": 0.9, "normal": 1.0, "large": 1.15, "xlarge": 1.3}
+
 FONT_FAMILY = "Segoe UI Variable"
 _current = LIGHT
+_scale = 1.0
 
 
 def colors() -> dict:
     return _current
+
+
+def scale() -> float:
+    return _scale
 
 
 def _system_is_dark() -> bool:
@@ -31,14 +49,40 @@ def _system_is_dark() -> bool:
         return False
 
 
-def apply(app: QApplication, mode: str) -> None:
-    global _current
-    if mode == "light":
-        _current = LIGHT
-    elif mode == "dark":
-        _current = DARK
+def _mix(a: str, b: str, amount: float) -> str:
+    """Kleur ``a`` voor ``amount`` (0-1) richting ``b``."""
+    ca, cb = QColor(a), QColor(b)
+    r = round(ca.red() + (cb.red() - ca.red()) * amount)
+    g = round(ca.green() + (cb.green() - ca.green()) * amount)
+    bl = round(ca.blue() + (cb.blue() - ca.blue()) * amount)
+    return QColor(r, g, bl).name()
+
+
+def palette_for(mode: str, accent: str = "blue") -> dict:
+    """De kleuren voor een thema (system / light / dark / black) en accentkleur."""
+    dark = mode in ("dark", "black") or (mode not in ("light",) and _system_is_dark())
+    base = BLACK if mode == "black" else (DARK if dark else LIGHT)
+    _nl, _en, light_color, dark_color = ACCENTS.get(accent, ACCENTS["blue"])
+    c = dict(base)
+    if dark:
+        c["ACCENT"] = dark_color
+        c["ACCENT_DARK"] = _mix(dark_color, "#000000", 0.2)
+        c["HOVER"] = _mix(base["BG"], dark_color, 0.22)
     else:
-        _current = DARK if _system_is_dark() else LIGHT
+        c["ACCENT"] = light_color
+        c["ACCENT_DARK"] = _mix(light_color, "#000000", 0.2)
+        c["HOVER"] = _mix("#ffffff", light_color, 0.10)
+    # tekst op een accentvlak: donker bij een lichte accentkleur (grafiet in donker thema)
+    c["ON_ACCENT"] = "#14181d" if QColor(c["ACCENT"]).lightnessF() > 0.62 else "#ffffff"
+    if accent == "purple":
+        c["PURPLE"] = "#10a2dd"
+    return c
+
+
+def apply(app: QApplication, mode: str, accent: str = "blue", text_size: str = "normal") -> None:
+    global _current, _scale
+    _current = palette_for(mode, accent)
+    _scale = TEXT_SCALE.get(text_size, 1.0)
     c = _current
     app.setStyle("Fusion")
     pal = QPalette()
@@ -50,20 +94,26 @@ def apply(app: QApplication, mode: str) -> None:
     pal.setColor(QPalette.ColorRole.Button, QColor(c["CARD"]))
     pal.setColor(QPalette.ColorRole.ButtonText, QColor(c["TEXT"]))
     pal.setColor(QPalette.ColorRole.Highlight, QColor(c["ACCENT"]))
-    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor(c["ON_ACCENT"]))
     pal.setColor(QPalette.ColorRole.PlaceholderText, QColor(c["MUTED"]))
     pal.setColor(QPalette.ColorRole.ToolTipBase, QColor(c["CARD"]))
     pal.setColor(QPalette.ColorRole.ToolTipText, QColor(c["TEXT"]))
     pal.setColor(QPalette.ColorRole.Link, QColor(c["ACCENT"]))
     app.setPalette(pal)
-    app.setStyleSheet(stylesheet(c))
+    font = app.font()
+    font.setPointSizeF(10 * _scale)
+    app.setFont(font)
+    app.setStyleSheet(stylesheet(c, _scale))
 
 
-def stylesheet(c: dict) -> str:
+def stylesheet(c: dict, k: float = 1.0) -> str:
+    def pt(size: float) -> str:
+        return f"{size * k:.1f}pt"
+
     return f"""
     QWidget {{
         font-family: "{FONT_FAMILY}", "Segoe UI";
-        font-size: 10pt;
+        font-size: {pt(10)};
         color: {c["TEXT"]};
     }}
     QMainWindow, QDialog, QWizard, QWizardPage, QStackedWidget > QWidget {{
@@ -74,8 +124,8 @@ def stylesheet(c: dict) -> str:
         border: 1px solid {c["BORDER"]};
         border-radius: 10px;
     }}
-    QLabel#title {{ font-size: 18pt; font-weight: 600; }}
-    QLabel#subtitle {{ font-size: 12pt; font-weight: 600; }}
+    QLabel#title {{ font-size: {pt(18)}; font-weight: 600; }}
+    QLabel#subtitle {{ font-size: {pt(12)}; font-weight: 600; }}
     QLabel#muted {{ color: {c["MUTED"]}; }}
     QLabel#error {{ color: {c["ERROR"]}; }}
     QLabel#warning {{ color: {c["WARNING"]}; }}
@@ -102,7 +152,7 @@ def stylesheet(c: dict) -> str:
     }}
     QLineEdit[mono="true"], QPlainTextEdit[mono="true"] {{
         font-family: "Cascadia Mono", "Consolas", monospace;
-        font-size: 11pt;
+        font-size: {pt(11)};
     }}
     QPushButton {{
         background-color: {c["CARD"]};
@@ -115,12 +165,12 @@ def stylesheet(c: dict) -> str:
     QPushButton[primary="true"] {{
         background-color: {c["ACCENT"]};
         border: 1px solid {c["ACCENT"]};
-        color: #ffffff;
+        color: {c["ON_ACCENT"]};
         font-weight: 600;
     }}
     QPushButton[primary="true"]:hover {{ background-color: {c["ACCENT_DARK"]}; }}
     QPushButton[primary="true"]:disabled {{ background-color: {c["BORDER"]}; border-color: {c["BORDER"]}; }}
-    QPushButton[big="true"] {{ padding: 14px 18px; font-size: 11pt; text-align: left; }}
+    QPushButton[big="true"] {{ padding: 14px 18px; font-size: {pt(11)}; text-align: left; }}
     QToolButton {{
         background-color: transparent;
         border: 1px solid transparent;
@@ -138,29 +188,29 @@ def stylesheet(c: dict) -> str:
     }}
     QTreeWidget::item {{ padding: 5px 4px; border-radius: 5px; }}
     QTreeWidget::item:hover {{ background-color: {c["HOVER"]}; }}
-    QTreeWidget::item:selected {{ background-color: {c["ACCENT"]}; color: #ffffff; }}
+    QTreeWidget::item:selected {{ background-color: {c["ACCENT"]}; color: {c["ON_ACCENT"]}; }}
     QTableView#entries {{ alternate-background-color: {c["BG"]}; }}
     QFrame#field {{
         background-color: {c["CARD"]};
         border: 1px solid {c["BORDER"]};
         border-radius: 8px;
     }}
-    QLabel#fieldname {{ color: {c["ACCENT"]}; font-size: 8.5pt; font-weight: 600; }}
+    QLabel#fieldname {{ color: {c["ACCENT"]}; font-size: {pt(8.5)}; font-weight: 600; }}
     QLabel#section {{ color: {c["ACCENT"]}; font-weight: 600; margin-top: 6px; }}
     QLabel#purple {{ color: {c["PURPLE"]}; }}
-    QToolButton#dbbutton {{ font-size: 13pt; font-weight: 600; padding: 4px 8px; }}
+    QToolButton#dbbutton {{ font-size: {pt(13)}; font-weight: 600; padding: 4px 8px; }}
     QTableView, QListWidget {{
         background-color: {c["CARD"]};
         border: 1px solid {c["BORDER"]};
         border-radius: 8px;
         gridline-color: transparent;
         selection-background-color: {c["ACCENT"]};
-        selection-color: #ffffff;
+        selection-color: {c["ON_ACCENT"]};
         outline: 0;
     }}
     QTableView::item, QListWidget::item {{ padding: 6px; }}
     QListWidget::item:hover {{ background-color: {c["HOVER"]}; }}
-    QListWidget::item:selected {{ background-color: {c["ACCENT"]}; color: #ffffff; }}
+    QListWidget::item:selected {{ background-color: {c["ACCENT"]}; color: {c["ON_ACCENT"]}; }}
     QHeaderView::section {{
         background-color: {c["CARD"]};
         color: {c["MUTED"]};
@@ -183,6 +233,6 @@ def stylesheet(c: dict) -> str:
         padding: 4px;
     }}
     QMenu::item {{ padding: 6px 22px; border-radius: 4px; }}
-    QMenu::item:selected {{ background-color: {c["ACCENT"]}; color: #ffffff; }}
+    QMenu::item:selected {{ background-color: {c["ACCENT"]}; color: {c["ON_ACCENT"]}; }}
     QStatusBar {{ color: {c["MUTED"]}; }}
     """

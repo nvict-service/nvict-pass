@@ -13,6 +13,7 @@ Belangrijkste keuzes:
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import os
@@ -87,6 +88,10 @@ class EntryData:
     group_uuid: str = ""
     #: pad van de groep zonder de hoofdgroep, bv. "Werk / Klanten"; leeg = hoofdgroep
     group_path: str = ""
+    #: standaardpictogram van KeePass (0-68)
+    icon: int = 0
+    #: eigen pictogram uit de database (UUID zoals in het bestand); gaat voor ``icon``
+    custom_icon: str = ""
 
 
 @dataclass
@@ -107,6 +112,8 @@ class GroupData:
     depth: int
     entry_count: int
     group_count: int
+    icon: int = 48
+    custom_icon: str = ""
 
 
 @dataclass
@@ -323,6 +330,7 @@ class Vault:
         bin_group = self._bin()
         bin_uuid = bin_group.uuid if bin_group is not None else None
         result = []
+        ids = self._icon_ids()
         for group, path, depth in self._walk():
             parent = group.parentgroup
             result.append(GroupData(
@@ -330,13 +338,16 @@ class Vault:
                 parent=str(parent.uuid) if parent is not None else None,
                 entry_count=len(group.entries),
                 group_count=sum(1 for g in group.subgroups if g.uuid != bin_uuid),
+                icon=_icon_of(group._element, 48),
+                custom_icon=self._custom_icon_id(group._element, ids),
             ))
         return result
 
     def entries(self) -> list[EntryData]:
         result = []
+        ids = self._icon_ids()
         for group, path, _depth in self._walk():
-            result.extend(_to_data(e, str(group.uuid), path) for e in group.entries)
+            result.extend(self._with_icon(_to_data(e, str(group.uuid), path), e, ids) for e in group.entries)
         result.sort(key=lambda e: (e.title or "").lower())
         return result
 
@@ -358,7 +369,44 @@ class Vault:
         entry = self._find(uid)
         paths = {str(g.uuid): p for g, p, _d in self._walk()}
         group_uuid = str(entry.group.uuid)
-        return _to_data(entry, group_uuid, paths.get(group_uuid, ""))
+        return self._with_icon(_to_data(entry, group_uuid, paths.get(group_uuid, "")), entry)
+
+    # --- pictogrammen --------------------------------------------------------
+
+    def _icons(self) -> dict[str, bytes]:
+        """Eigen pictogrammen uit Meta/CustomIcons: {UUID-tekst: afbeelding}."""
+        root = self._kp.tree.getroot()
+        icons = {}
+        for el in root.findall("Meta/CustomIcons/Icon"):
+            uid = (el.findtext("UUID") or "").strip()
+            data = (el.findtext("Data") or "").strip()
+            if uid and data:
+                try:
+                    icons[uid] = base64.b64decode(data)
+                except ValueError:
+                    pass
+        return icons
+
+    def custom_icon(self, icon_id: str) -> bytes | None:
+        """De afbeelding (meestal PNG) van een eigen pictogram, of None."""
+        if not icon_id:
+            return None
+        return self._icons().get(icon_id)
+
+    def _icon_ids(self) -> set[str]:
+        root = self._kp.tree.getroot()
+        return {(el.findtext("UUID") or "").strip() for el in root.findall("Meta/CustomIcons/Icon")} - {""}
+
+    def _custom_icon_id(self, element, ids: set[str] | None = None) -> str:
+        uid = (element.findtext("CustomIconUUID") or "").strip()
+        if not uid:
+            return ""
+        return uid if uid in (self._icon_ids() if ids is None else ids) else ""
+
+    def _with_icon(self, data: EntryData, entry, ids: set[str] | None = None) -> EntryData:
+        data.icon = _icon_of(entry._element, 0)
+        data.custom_icon = self._custom_icon_id(entry._element, ids)
+        return data
 
     def attachment(self, uid: str, attachment_id: int) -> tuple[str, bytes]:
         for att in self._find(uid).attachments:
@@ -369,11 +417,12 @@ class Vault:
     # --- items -------------------------------------------------------------
 
     def add(self, title: str, username: str, password: str, url: str, notes: str = "",
-            fields: list[CustomField] | None = None, group: str | None = None) -> str:
+            fields: list[CustomField] | None = None, group: str | None = None, icon: int = 0) -> str:
         entry = self._kp.add_entry(
             self._find_group(group), title or "", username or "", password or "", url=url or None,
             notes=notes or None, force_creation=True,
         )
+        entry.icon = str(icon if 0 <= icon <= 68 else 0)
         for f in fields or []:
             if f.name and f.name not in _RESERVED:
                 entry.set_custom_property(f.name, f.value or "", protect=f.protected)
@@ -382,14 +431,16 @@ class Vault:
 
     def update(self, uid: str, title: str, username: str, password: str, url: str,
                notes: str | None = None, fields: list[CustomField] | None = None,
-               group: str | None = None) -> None:
+               group: str | None = None, icon: int | None = None) -> None:
+        """``icon`` = nieuw standaardpictogram (vervangt ook een eigen pictogram); None = ongewijzigd."""
         entry = self._find(uid)
-        current = _to_data(entry)
+        current = self._with_icon(_to_data(entry), entry)
+        icon_changed = icon is not None and 0 <= icon <= 68 and (icon != current.icon or bool(current.custom_icon))
         new_notes = current.notes if notes is None else notes
         new_fields = current.fields if fields is None else [f for f in fields if f.name and f.name not in _RESERVED]
         changed = (current.title, current.username, current.password, current.url, current.notes) != (
             title or "", username or "", password or "", url or "", new_notes or ""
-        ) or _field_key(current.fields) != _field_key(new_fields)
+        ) or _field_key(current.fields) != _field_key(new_fields) or icon_changed
         target = self._find_group(group) if group else None
         moved = target is not None and target.uuid != entry.group.uuid
         if not changed and not moved:
@@ -405,6 +456,11 @@ class Vault:
                 entry.delete_custom_property(name)
             for f in new_fields:
                 entry.set_custom_property(f.name, f.value or "", protect=f.protected)
+            if icon_changed:
+                entry.icon = str(icon)
+                custom = entry._element.find("CustomIconUUID")
+                if custom is not None:
+                    entry._element.remove(custom)
             entry.touch(modify=True)
         if moved:
             _move(self._kp, entry._element, target._element)
@@ -723,6 +779,14 @@ def _move(kp: PyKeePass, element, target_group_element) -> None:
     loc = element.find("Times/LocationChanged")
     if loc is not None:
         loc.text = kp._encode_time(datetime.now(timezone.utc))
+
+
+def _icon_of(element, default: int) -> int:
+    try:
+        value = int((element.findtext("IconID") or "").strip())
+    except ValueError:
+        return default
+    return value if 0 <= value <= 68 else default
 
 
 def _to_data(entry, group_uuid: str = "", group_path: str = "") -> EntryData:

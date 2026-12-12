@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSize, QSortFilterProxyModel, Qt, QUrl, Signal
 from PySide6.QtGui import (
-    QColor, QFont, QKeySequence, QPainter, QPixmap, QShortcut, QStandardItem, QStandardItemModel,
+    QFont, QIcon, QKeySequence, QPixmap, QShortcut, QStandardItem, QStandardItemModel,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
@@ -15,7 +15,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.vault import EntryData, GroupData
-from . import theme
+from . import look
+from .look import entry_icon
 from .i18n import T
 from .resources import resource_path
 from .widgets import PasswordEdit, card, label, primary
@@ -251,46 +252,6 @@ class UnlockPage(QWidget):
 
 # ------------------------------------------------------------------ kluis
 
-AVATAR_COLORS = ["#10a2dd", "#8559a5", "#28a745", "#e67e22", "#d13438", "#00897b", "#3f51b5", "#c2185b"]
-_avatar_cache: dict[tuple[str, str, int], QPixmap] = {}
-
-
-def avatar(title: str, size: int = 28) -> QPixmap:
-    """Gekleurd rondje met de eerste letter: zo is elk item in één oogopslag te herkennen (zoals op Android)."""
-    text = (title or "").strip()
-    letter = next((ch.upper() for ch in text if ch.isalnum()), "?")
-    color = AVATAR_COLORS[_java_hash(text.lower()) % len(AVATAR_COLORS)]
-    key = (letter, color, size)
-    if key in _avatar_cache:
-        return _avatar_cache[key]
-    ratio = 2
-    pix = QPixmap(size * ratio, size * ratio)
-    pix.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pix)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setBrush(QColor(color))
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.drawEllipse(0, 0, size * ratio, size * ratio)
-    font = QFont(theme.FONT_FAMILY)
-    font.setBold(True)
-    font.setPixelSize(int(size * ratio * 0.48))
-    painter.setFont(font)
-    painter.setPen(QColor("#ffffff"))
-    painter.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, letter)
-    painter.end()
-    pix.setDevicePixelRatio(ratio)
-    _avatar_cache[key] = pix
-    return pix
-
-
-def _java_hash(text: str) -> int:
-    """Zelfde kleur als op Android (String.hashCode van Java)."""
-    h = 0
-    for ch in text:
-        h = (31 * h + ord(ch)) & 0xFFFFFFFF
-    return h if h < 0x80000000 else h - 0x100000000
-
-
 def host_of(url: str) -> str:
     if not url:
         return ""
@@ -344,7 +305,7 @@ class DetailPanel(QWidget):
             return
         head = QHBoxLayout()
         pic = QLabel()
-        pic.setPixmap(avatar(entry.title, 44))
+        pic.setPixmap(entry_icon(entry, 44))
         head.addWidget(pic)
         titles = QVBoxLayout()
         titles.setSpacing(0)
@@ -638,7 +599,10 @@ class VaultPage(QWidget):
                 item = QTreeWidgetItem([T("🏠  Alles", "🏠  All") + (f"   {count}" if count else "")])
                 self.tree.addTopLevelItem(item)
             else:
-                item = QTreeWidgetItem([f"📁  {g.name}" + (f"   {count}" if count else "")])
+                pic = look.group_icon(g)
+                item = QTreeWidgetItem([("" if pic else "📁  ") + g.name + (f"   {count}" if count else "")])
+                if pic is not None:
+                    item.setIcon(0, QIcon(pic))
                 parent = items.get(g.parent)
                 (parent.addChild(item) if parent is not None else self.tree.addTopLevelItem(item))
             item.setData(0, Qt.ItemDataRole.UserRole, g.uuid)
@@ -666,6 +630,12 @@ class VaultPage(QWidget):
             where = group.path if group and group.path else T("Alles (hoofdgroep)", "All (root group)")
             self.location.setText(f"📁 {where}")
         self.table.setColumnHidden(3, not needle)
+        shown_details = look.details()
+        self.table.setColumnHidden(1, shown_details in ("website", "none"))
+        self.table.setColumnHidden(2, shown_details in ("username", "none"))
+        row_height, icon_size = look.row_sizes()
+        self.table.verticalHeader().setDefaultSectionSize(row_height)
+        self.table.setIconSize(QSize(icon_size, icon_size))
         self.model.removeRows(0, self.model.rowCount())
         bold = QFont()
         bold.setBold(True)
@@ -675,7 +645,7 @@ class VaultPage(QWidget):
                 item = QStandardItem(value)
                 item.setData(e.uuid, Qt.ItemDataRole.UserRole)
                 if col == 0:
-                    item.setData(avatar(e.title), Qt.ItemDataRole.DecorationRole)
+                    item.setData(entry_icon(e, icon_size), Qt.ItemDataRole.DecorationRole)
                     item.setFont(bold)
                     if e.attachments:
                         item.setToolTip(T("Heeft bijlagen", "Has attachments"))

@@ -673,6 +673,9 @@ private fun SettingsScreen(vm: MainViewModel, state: UiState) {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            AppearanceSection()
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SectionTitle(T("Deze database", "This database"))
             Text(state.vaultName, fontWeight = FontWeight.SemiBold)
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()

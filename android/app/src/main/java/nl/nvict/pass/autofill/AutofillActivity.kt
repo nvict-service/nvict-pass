@@ -79,7 +79,7 @@ import nl.nvict.pass.data.T
 import nl.nvict.pass.data.Vault
 import nl.nvict.pass.data.WrongKeyException
 import nl.nvict.pass.security.BiometricVault
-import nl.nvict.pass.ui.Avatar
+import nl.nvict.pass.ui.EntryIcon
 import nl.nvict.pass.ui.GroupPicker
 import nl.nvict.pass.ui.Logo
 import nl.nvict.pass.ui.NVictColors
@@ -420,7 +420,7 @@ class AutofillActivity : FragmentActivity() {
         ) {
             ListItem(
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                leadingContent = { Avatar(entry.title, 38) },
+                leadingContent = { EntryIcon(entry, 38) },
                 headlineContent = { Text(entry.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 supportingContent = {
                     Text(listOf(entry.username, hostOf(entry.url)).filter { it.isNotBlank() }.joinToString("  ·  "),

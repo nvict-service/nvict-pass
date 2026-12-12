@@ -358,11 +358,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun entry(uuid: UUID): EntryItem? = vault?.get(uuid)
 
     fun save(uuid: UUID?, title: String, username: String, password: String, url: String,
-             notes: String, fields: List<CustomField>, group: UUID?) {
+             notes: String, fields: List<CustomField>, group: UUID?, icon: Int? = null) {
         val v = vault ?: return
         runBusy(T("Opslaan…", "Saving…")) {
-            val id = if (uuid == null) v.add(group, title, username, password, url, notes, fields)
-            else { v.update(uuid, title, username, password, url, notes, fields, group); uuid }
+            val id = if (uuid == null) v.add(group, title, username, password, url, notes, fields, icon ?: 0)
+            else { v.update(uuid, title, username, password, url, notes, fields, group, icon); uuid }
             withContext(Dispatchers.Main) {
                 refreshLists(v)
                 update { copy(screen = Screen.Detail(id), message = T("Opgeslagen.", "Saved.")) }

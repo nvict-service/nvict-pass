@@ -21,7 +21,7 @@ from ..core import keyfile as keyfilemod
 from ..core.paths import local_dir
 from ..core.settings import Settings
 from ..core.vault import MasterKeyChangedElsewhere, NotADatabaseError, Vault, VaultError, WrongKeyError, composite_key
-from . import dialogs, updates
+from . import dialogs, look, theme, updates
 from .emergency import key_for_sheet, print_sheet
 from .i18n import T
 from .pages import StartPage, UnlockPage, VaultPage
@@ -57,6 +57,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.settings = settings
         self.vault: Vault | None = None
+        look.set_look(settings, self._custom_icon)
         self.current_path: str | None = None
         self.hello_available = False
         self._busy = False
@@ -339,6 +340,7 @@ class MainWindow(QMainWindow):
         if self.vault:
             self.vault.lock()
             self.vault = None
+        look.set_look(self.settings, self._custom_icon)   # pictogrammen van deze database uit het geheugen
         self.vault_page.clear()
         if self.current_path and Path(self.current_path).exists():
             self._hello_auto_tried.add(self.current_path)  # na vergrendelen niet meteen weer Hello tonen
@@ -463,7 +465,7 @@ class MainWindow(QMainWindow):
             self._saved_message()
 
         self._run(self.vault.add, v["title"], v["username"], v["password"], v["url"], v["notes"], v["fields"], v["group"],
-                  on_done=done, busy_text=T("Opslaan…", "Saving…"))
+                  v["icon"] or 0, on_done=done, busy_text=T("Opslaan…", "Saving…"))
 
     def edit_entry(self, uid: str):
         if not self.vault or self._busy or not uid:
@@ -483,7 +485,7 @@ class MainWindow(QMainWindow):
             self._saved_message()
 
         self._run(self.vault.update, uid, v["title"], v["username"], v["password"], v["url"], v["notes"], v["fields"],
-                  v["group"], on_done=done, busy_text=T("Opslaan…", "Saving…"))
+                  v["group"], v["icon"], on_done=done, busy_text=T("Opslaan…", "Saving…"))
 
     def delete_entry(self, uid: str):
         if not self.vault or self._busy or not uid:
@@ -705,6 +707,16 @@ class MainWindow(QMainWindow):
         else:
             self.show_unlock(target)
 
+    def _custom_icon(self, icon_id: str) -> bytes | None:
+        return self.vault.custom_icon(icon_id) if self.vault else None
+
+    def _apply_look(self):
+        """Thema, accentkleur, tekstgrootte en lijstweergave meteen toepassen (zonder herstarten)."""
+        theme.apply(QApplication.instance(), self.settings.theme, self.settings.accent, self.settings.text_size)
+        look.set_look(self.settings, self._custom_icon)
+        if self.vault:
+            self._show_vault(self.vault_page.selected_uuid(), self.vault_page.current_group())
+
     def _close_vault(self):
         self.autolock_timer.stop()
         self.refresh_timer.stop()
@@ -713,13 +725,15 @@ class MainWindow(QMainWindow):
         if self.vault:
             self.vault.lock()
             self.vault = None
+        look.set_look(self.settings, self._custom_icon)   # pictogrammen van deze database uit het geheugen
         self.vault_page.clear()
 
     # ------------------------------------------------------------------ menu
 
     def _menu(self, key: str):
         if key == "settings":
-            dialogs.SettingsDialog(self, self.settings, self.hello_available).exec()
+            if dialogs.SettingsDialog(self, self.settings, self.hello_available).exec():
+                self._apply_look()
             self._restart_autolock()
         elif key == "about":
             dialogs.AboutDialog(self).exec()

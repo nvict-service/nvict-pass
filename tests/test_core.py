@@ -314,3 +314,31 @@ def test_generator_contains_all_classes():
 def test_generator_is_strong():
     assert strength.evaluate(generator.generate()).score >= 3
     assert strength.evaluate("welkom123").score < strength.MASTER_MIN_SCORE
+
+
+def test_icons_standard_and_custom(tmp_path):
+    import base64 as b64
+    import uuid as u
+    from lxml import etree
+    v, _path = _new(tmp_path)
+    uid = v.add("Bank", "neil", "pw", "https://bank.nl", icon=37)
+    assert v.get(uid).icon == 37 and v.get(uid).custom_icon == ""
+    # eigen pictogram zoals KeePass het opslaat
+    png = b"\x89PNG\r\n\x1a\nnep"
+    icon_id = b64.b64encode(u.uuid4().bytes).decode()
+    meta = v._kp.tree.getroot().find("Meta")
+    icons = meta.find("CustomIcons")
+    if icons is None:
+        icons = etree.SubElement(meta, "CustomIcons")
+    el = etree.SubElement(icons, "Icon")
+    etree.SubElement(el, "UUID").text = icon_id
+    etree.SubElement(el, "Data").text = b64.b64encode(png).decode()
+    etree.SubElement(v._kp.find_entries(uuid=u.UUID(uid), first=True)._element, "CustomIconUUID").text = icon_id
+    v.save()
+    got = v.get(uid)
+    assert got.custom_icon == icon_id and v.custom_icon(icon_id) == png
+    # ander standaardpictogram kiezen haalt het eigen pictogram weg en komt in de geschiedenis
+    v.update(uid, got.title, got.username, got.password, got.url, icon=19)
+    got = v.get(uid)
+    assert got.icon == 19 and got.custom_icon == ""
+    assert v.groups()[0].icon == 48

@@ -46,6 +46,15 @@ Android-app in één repo. Gestart 12-12-2026.
 
 - **Groepen/mappen** (ook geneste uit KeePass), extra velden (`CustomField`, geheim = beschermd), notities en
   bijlagen (Windows: openen/opslaan/toevoegen/verwijderen; Android: openen/opslaan).
+- **Uiterlijk** (wens Neil 12-12-2026, gekozen: thema + echt zwart, accentkleur, lijstweergave, pictogrammen per item):
+  per toestel, niet in de database. Thema system/light/dark/black; accent blue/purple/green/orange/red/graphite (Android
+  ook `dynamic`, Material You vanaf Android 12); tekstgrootte small/normal/large/xlarge; dichtheid compact/normal/
+  comfortable; onder de titel (Windows: kolommen) both/username/website/none; pictogrammen letter/keepass.
+  KeePass-pictogrammen: de 69 standaardpictogrammen als symbool (`nvict_pass/core/icons.py` en `ui/EntryIcons.kt`,
+  zelfde lijst) en eigen pictogrammen uit `Meta/CustomIcons`; een standaardpictogram kiezen bij Bewerken (vervangt een
+  eigen pictogram, gaat via de geschiedenis). Windows: `ui/look.py`, `theme.palette_for/apply(mode, accent, text_size)`,
+  meteen toegepast na Opslaan. Android: `data/Appearance.kt` (`Look`), `ui/Theme.kt` (`LocalAppearance`, fontScale).
+  **Website-pictogrammen nog niet**: op Android vraagt dat internettoegang (de app heeft die bewust niet); keuze aan Neil.
 - **Prullenbak** (wens Neil 12-12-2026): verwijderen (item of groep met inhoud) gaat altijd naar de prullenbak zoals in
   KeePass; die wordt zo nodig gemaakt ("Prullenbak", RecycleBinEnabled aan). Terugzetten naar de oude groep
   (PreviousParentGroup, en omdat KDBX 4.0 dat niet bewaart ook CustomData `NVictPass.PreviousParent`), definitief
