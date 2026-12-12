@@ -1,0 +1,56 @@
+name: Windows
+
+# Test en testbuild van de Windows-app. De echte release (ondertekenen, installer,
+# MSIX, websitemap) loopt lokaal via _nvict_build, zoals bij de andere NVict-programma's.
+on:
+  push:
+    branches: [main, 'test/**']
+    paths-ignore:
+      - 'android/**'
+      - '**.md'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Afhankelijkheden
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Tests
+        run: python -m pytest -q tests
+
+      - name: Starttest (venster openen en sluiten)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -c "import sys; sys.argv=['x']; from PySide6.QtWidgets import QApplication; from PySide6.QtCore import QTimer; from nvict_pass.core.settings import Settings; from nvict_pass.ui import theme; from nvict_pass.ui.i18n import set_language; app=QApplication([]); set_language('nl'); theme.apply(app,'light'); from nvict_pass.ui.main_window import MainWindow; w=MainWindow(Settings()); w.show(); QTimer.singleShot(1500, app.quit); app.exec(); print('venster OK')"
+
+      - name: PyInstaller-build
+        run: pyinstaller --noconfirm NVict_Pass.spec
+
+      - name: Gebouwde exe starten (rooktest)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\NVict_Pass\NVict_Pass.exe" -PassThru
+          Start-Sleep -Seconds 8
+          if ($p.HasExited) { Write-Error "NVict_Pass.exe is direct afgesloten (code $($p.ExitCode))"; exit 1 }
+          Stop-Process -Id $p.Id -Force
+          Write-Host "exe start OK"
+
+      - name: Testbuild als artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: NVict_Pass-windows-testbuild
+          path: dist/NVict_Pass

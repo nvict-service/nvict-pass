@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+build/
+dist/
+Output/
+*.spec.bak
+.pytest_cache/
+.venv/
+*.kdbx
+*.keyx
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.jks

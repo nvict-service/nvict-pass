@@ -1,0 +1,16 @@
+# Windows-app (Python 3.11+)
+PySide6>=6.7
+pykeepass>=4.2
+argon2-cffi>=23.1
+pycryptodomex>=3.20
+lxml>=5.0
+zxcvbn>=4.4
+# Windows Hello (alleen op Windows)
+winrt-runtime>=2.3; sys_platform == "win32"
+winrt-Windows.Foundation>=2.3; sys_platform == "win32"
+winrt-Windows.Security.Credentials>=2.3; sys_platform == "win32"
+winrt-Windows.Security.Cryptography>=2.3; sys_platform == "win32"
+winrt-Windows.Storage.Streams>=2.3; sys_platform == "win32"
+# Bouwen en testen
+pyinstaller>=6.6
+pytest>=8
