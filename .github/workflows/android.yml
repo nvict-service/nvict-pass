@@ -1,0 +1,98 @@
+name: Android
+
+on:
+  push:
+    branches: [main, 'test/**']
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: android
+    env:
+      BUILD_NUMBER: ${{ github.run_number }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::Secret KEYSTORE_BASE64 ontbreekt; er komt een testversie (debug) in plaats van een ondertekende release."
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          echo "SIGNED=true" >> "$GITHUB_ENV"
+
+      - name: Testen en bouwen
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'nvict-pass' }}
+        run: |
+          chmod +x gradlew
+          if [ "$SIGNED" = "true" ]; then TASKS="assembleRelease bundleRelease"; else TASKS="assembleDebug"; fi
+          set +e
+          ./gradlew --no-daemon --console=plain testDebugUnitTest $TASKS 2>&1 | tee build.log
+          RC=${PIPESTATUS[0]}
+          if [ "$RC" != "0" ]; then
+            { grep -E "^e: " build.log | head -40; grep -A8 "What went wrong" build.log | head -60; grep -B2 -A12 "FAILED$" build.log | head -60; } > errors.txt
+            MSG=$(head -c 3800 errors.txt | sed ':a;N;$!ba;s/\n/%0A/g')
+            echo "::error::${MSG}"
+          fi
+          exit $RC
+
+      - name: Bestanden hernoemen
+        run: |
+          mkdir -p out
+          if [ "$SIGNED" = "true" ]; then
+            cp app/build/outputs/apk/release/*.apk "out/NVictPass-1.0.${BUILD_NUMBER}.apk"
+            cp app/build/outputs/bundle/release/*.aab "out/NVictPass-1.0.${BUILD_NUMBER}.aab"
+          else
+            cp app/build/outputs/apk/debug/*.apk "out/NVictPass-1.0.${BUILD_NUMBER}-test.apk"
+          fi
+          ls -l out
+
+      - name: Artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: NVictPass-android-1.0.${{ github.run_number }}
+          path: android/out/*
+
+      - name: Release op GitHub
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ github.event.head_commit.message }}
+        run: |
+          if [ "$SIGNED" = "true" ]; then
+            gh release create "android-v1.0.${BUILD_NUMBER}" out/*.apk \
+              --target "${{ github.sha }}" \
+              --title "NVict Pass Android 1.0.${BUILD_NUMBER}" \
+              --notes "${NOTES:-Handmatige build}"
+          else
+            gh release create "android-test-1.0.${BUILD_NUMBER}" out/*.apk --prerelease \
+              --target "${{ github.sha }}" \
+              --title "NVict Pass Android 1.0.${BUILD_NUMBER} (testversie)" \
+              --notes "Testversie (debug-ondertekend). ${NOTES:-}"
+          fi

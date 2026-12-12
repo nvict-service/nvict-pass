@@ -78,7 +78,8 @@ class SaveResult:
 def composite_key(password: str, keyfile_bytes: bytes | None = None) -> bytes:
     """De samengestelde sleutel zoals KeePass hem berekent."""
     keyfile = io.BytesIO(keyfile_bytes) if keyfile_bytes else None
-    return compute_key_composite(password=password, keyfile=keyfile)
+    # Leeg wachtwoord met sleutelbestand = alleen sleutelbestand (zoals KeePass en KeePassXC)
+    return compute_key_composite(password=password if (password or not keyfile) else None, keyfile=keyfile)
 
 
 def _transform(kdbx, composite: bytes) -> bytes:
