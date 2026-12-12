@@ -27,7 +27,13 @@ class Settings:
     text_size: str = "normal"    # small / normal / large / xlarge
     density: str = "normal"      # compact / normal / comfortable (hoogte van de regels in de lijst)
     list_details: str = "both"   # welke kolommen naast de titel: both / username / website / none
-    icon_style: str = "letter"   # letter (gekleurd rondje) / keepass (pictogram uit de database)
+    icon_style: str = "letter"   # letter (gekleurd rondje) / keepass (eenvoudig pictogram, kiezen bij Bewerken)
+    sort: str = "name"           # name / modified / used / created
+    favorites_top: bool = True   # vastgezette items bovenaan
+    readable_passwords: bool = True  # cijfers en tekens gekleurd, vaste letterbreedte
+    #: laatst gebruikt (gekopieerd, geopend) per item-UUID, alleen op deze pc: {uuid: unix-tijd}
+    used_at: dict = field(default_factory=dict)
+    auto_backup_dir: str = ""    # map voor de automatische back-up; leeg = uit
     autolock_minutes: int = 5    # 0 = nooit
     clipboard_seconds: int = 30
     hello_days: int = 7          # 0 = nooit meer om het hoofdwachtwoord vragen
@@ -39,6 +45,14 @@ class Settings:
     lock_on_minimize: bool = False
     check_updates: bool = True
     recent: list[RecentDatabase] = field(default_factory=list)
+
+    def mark_used(self, uid: str) -> None:
+        import time
+        self.used_at[uid] = int(time.time())
+        if len(self.used_at) > 500:
+            for old in sorted(self.used_at, key=self.used_at.get)[: len(self.used_at) - 500]:
+                del self.used_at[old]
+        self.save()
 
     # ---------------------------------------------------------------- opslag
 

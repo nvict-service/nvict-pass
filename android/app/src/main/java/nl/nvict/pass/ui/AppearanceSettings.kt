@@ -25,6 +25,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -74,8 +75,8 @@ private val DETAILS get() = listOf(
 )
 private val ICON_STYLES get() = listOf(
     Choice("letter", T("Gekleurd rondje met letter", "Coloured circle with letter")),
-    Choice("keepass", T("Pictogram uit KeePass", "Icon from KeePass"),
-        T("Zoals in KeePass, ook eigen pictogrammen; kiezen bij Bewerken", "As in KeePass, custom icons too; choose when editing")),
+    Choice("keepass", T("Pictogram", "Icon"),
+        T("Eenvoudige pictogrammen in de accentkleur; kiezen bij Bewerken", "Simple icons in the accent colour; choose when editing")),
 )
 
 /** Instellingen › Uiterlijk: alles per toestel, meteen zichtbaar. */
@@ -114,6 +115,14 @@ internal fun AppearanceSection() {
     ChoiceRow(T("Lijst", "List"), DENSITIES, look.density) { dialog = "density" }
     ChoiceRow(T("Onder de titel", "Below the title"), DETAILS, look.details) { dialog = "details" }
     ChoiceRow(T("Pictogrammen", "Icons"), ICON_STYLES, look.icons) { dialog = "icons" }
+    SwitchRow(T("Vastgezette items (★) bovenaan", "Pinned items (★) at the top"), look.favoritesTop) {
+        Look.update { copy(favoritesTop = it) }
+    }
+    SwitchRow(T("Wachtwoord leesbaar tonen", "Show passwords readably"), look.readable,
+        T("Cijfers en tekens gekleurd, vaste letterbreedte (0/O en l/1 niet te verwarren)",
+            "Digits and symbols coloured, fixed width (0/O and l/1 not confused)")) {
+        Look.update { copy(readable = it) }
+    }
 
     when (dialog) {
         "theme" -> ChoiceDialog(T("Thema", "Theme"), THEMES, look.theme, { dialog = null }) { v -> Look.update { copy(theme = v) } }
@@ -127,7 +136,7 @@ internal fun AppearanceSection() {
 /** Voorbeeld van een item in de lijst met de huidige keuzes. */
 @Composable
 private fun LookPreview(look: Appearance) {
-    val sample = EntryItem(UUID(0, 1), "Voorbeeldbank", "neil@voorbeeld.nl", "x", "https://www.voorbeeld.nl", icon = 37)
+    val sample = EntryItem(UUID(0, 1), T("Voorbeeldbank", "Sample bank"), "neil@voorbeeld.nl", "x", "https://www.voorbeeld.nl", icon = 37)
     val sub = when (look.details) {
         "username" -> sample.username
         "website" -> hostOf(sample.url)
@@ -163,6 +172,20 @@ private fun Swatch(selected: Boolean, label: String, brush: Brush, icon: (@Compo
         contentAlignment = Alignment.Center,
     ) {
         if (selected) Icon(Icons.Default.Check, label, tint = Color.White) else icon?.invoke()
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, checked: Boolean, hint: String = "", onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onChange(!checked) }.padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title)
+            if (hint.isNotEmpty()) Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 

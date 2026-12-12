@@ -1,22 +1,26 @@
 # -*- coding: utf-8 -*-
 """Weergave van de lijst: pictogrammen per item en de gekozen dichtheid en kolommen.
 
-Gelijk aan Android: gekleurd rondje met letter, of het pictogram uit KeePass (standaard of eigen afbeelding).
+Gelijk aan Android: gekleurd rondje met letter, of een eenvoudig pictogram (ingebouwd, of een eigen afbeelding
+uit de database).
 """
 from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPixmap
+import html
 
-from ..core.icons import FOLDER_ICON, symbol
+from PySide6.QtCore import QByteArray, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPixmap
+from PySide6.QtSvg import QSvgRenderer
+
+from ..core.icons import FOLDER_ICON, svg
 from . import theme
 
 #: hoogte van een regel en grootte van het pictogram per dichtheid
 ROWS = {"compact": (30, 20), "normal": (42, 28), "comfortable": (56, 40)}
 
-_state = {"density": "normal", "details": "both", "icons": "letter"}
+_state = {"density": "normal", "details": "both", "icons": "letter", "favorites_top": True, "readable": True}
 _loader: Callable[[str], bytes | None] | None = None
 _cache: dict[tuple, QPixmap] = {}
 
@@ -24,7 +28,8 @@ _cache: dict[tuple, QPixmap] = {}
 def set_look(settings, loader: Callable[[str], bytes | None] | None = None) -> None:
     """Neemt de keuzes uit de instellingen over; ``loader`` geeft de afbeelding van een eigen pictogram."""
     global _loader
-    _state.update(density=settings.density, details=settings.list_details, icons=settings.icon_style)
+    _state.update(density=settings.density, details=settings.list_details, icons=settings.icon_style,
+                  favorites_top=settings.favorites_top, readable=settings.readable_passwords)
     _loader = loader
     _cache.clear()
 
@@ -39,6 +44,52 @@ def details() -> str:
 
 def keepass_mode() -> bool:
     return _state["icons"] == "keepass"
+
+
+def favorites_top() -> bool:
+    return bool(_state["favorites_top"])
+
+
+def readable() -> bool:
+    return bool(_state["readable"])
+
+
+def readable_html(password: str) -> str:
+    """Wachtwoord met gekleurde cijfers en tekens, in een vaste letterbreedte (0/O en l/1 niet te verwarren)."""
+    c = theme.colors()
+    digit, symbol = c["ACCENT"], c["WARNING"]
+    parts = []
+    for ch in password:
+        text = html.escape(ch) if ch != " " else "&nbsp;"
+        if ch.isdigit():
+            parts.append(f"<span style='color:{digit}'>{text}</span>")
+        elif not ch.isalpha():
+            parts.append(f"<span style='color:{symbol}'>{text}</span>")
+        else:
+            parts.append(text)
+    return f"<span style=\"font-family:'Cascadia Mono','Consolas',monospace\">{''.join(parts)}</span>"
+
+
+def color_dot(color: str, size: int = 14) -> QPixmap:
+    key = ("dot", color, size)
+    if key in _cache:
+        return _cache[key]
+    ratio = 2
+    pix = QPixmap(size * ratio, size * ratio)
+    pix.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setBrush(QColor(color))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.drawEllipse(QRectF(size * ratio * 0.15, size * ratio * 0.15, size * ratio * 0.7, size * ratio * 0.7))
+    painter.end()
+    pix.setDevicePixelRatio(ratio)
+    _cache[key] = pix
+    return pix
+
+
+#: kleuren voor groepen (gelijk aan Android)
+GROUP_COLORS = ["#10a2dd", "#8559a5", "#23884c", "#d2690a", "#d13438", "#00897b", "#3f51b5", "#c2185b", "#5f6b7a"]
 
 
 def row_sizes() -> tuple[int, int]:
@@ -86,9 +137,10 @@ def _java_hash(text: str) -> int:
 
 
 def keepass_icon(icon: int, custom: str = "", size: int = 28) -> QPixmap:
-    """Pictogram uit KeePass op een afgerond vlak in de accentkleur: eigen afbeelding of standaardsymbool."""
+    """Eenvoudig pictogram in de accentkleur op een licht vlak, of een eigen afbeelding uit de database."""
     background = theme.colors()["HOVER"]
-    key = (icon, custom, size, background)
+    accent = theme.colors()["ACCENT"]
+    key = (icon, custom, size, background, accent)
     if key in _cache:
         return _cache[key]
     image = QImage()
@@ -114,11 +166,9 @@ def keepass_icon(icon: int, custom: str = "", size: int = 28) -> QPixmap:
         scaled = image.scaled(inner, inner, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         painter.drawImage((full - scaled.width()) // 2, (full - scaled.height()) // 2, scaled)
     else:
-        font = QFont("Segoe UI Emoji")
-        font.setPixelSize(int(full * 0.5))
-        painter.setFont(font)
-        painter.setPen(QColor(theme.colors()["TEXT"]))
-        painter.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, symbol(icon))
+        renderer = QSvgRenderer(QByteArray(svg(icon, accent)))
+        inner = full * 0.6
+        renderer.render(painter, QRectF((full - inner) / 2, (full - inner) / 2, inner, inner))
     painter.end()
     pix.setDevicePixelRatio(ratio)
     _cache[key] = pix

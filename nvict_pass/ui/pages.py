@@ -2,20 +2,22 @@
 """De drie schermen: start, ontgrendelen en de kluis zelf."""
 from __future__ import annotations
 
+import html
 from pathlib import Path
 
 from PySide6.QtCore import QSize, QSortFilterProxyModel, Qt, QUrl, Signal
 from PySide6.QtGui import (
-    QFont, QIcon, QKeySequence, QPixmap, QShortcut, QStandardItem, QStandardItemModel,
+    QColor, QFont, QIcon, QKeySequence, QPixmap, QShortcut, QStandardItem, QStandardItemModel,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+    QAbstractItemView, QCheckBox, QComboBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMenu, QPushButton, QScrollArea, QSplitter, QTableView, QToolButton, QTreeWidget,
-    QTreeWidgetItem, QVBoxLayout, QWidget,
+    QStyledItemDelegate, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from ..core import health
 from ..core.vault import EntryData, GroupData
-from . import look
+from . import look, theme
 from .look import entry_icon
 from .i18n import T
 from .resources import resource_path
@@ -280,6 +282,8 @@ class DetailPanel(QWidget):
     editRequested = Signal(str)
     deleteRequested = Signal(str)
     attachmentAction = Signal(str, str, int)  # actie (open/save/delete/add), uuid, bijlage-id
+    favoriteRequested = Signal(str, bool)
+    historyRequested = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -313,7 +317,22 @@ class DetailPanel(QWidget):
         if entry.group_path:
             titles.addWidget(label(f"📁 {entry.group_path}", "purple"))
         head.addLayout(titles, 1)
+        star = QToolButton()
+        star.setText("★" if entry.favorite else "☆")
+        star.setToolTip(T("Losmaken van bovenaan", "Unpin from the top") if entry.favorite
+                        else T("Vastzetten bovenaan de lijst", "Pin to the top of the list"))
+        star.setStyleSheet(f"font-size: {13 * theme.scale():.0f}pt; color: {theme.colors()['WARNING'] if entry.favorite else theme.colors()['MUTED']};")
+        star.clicked.connect(lambda: self.favoriteRequested.emit(self._uid or "", not entry.favorite))
+        head.addWidget(star, 0, Qt.AlignmentFlag.AlignTop)
         col.addLayout(head)
+        if entry.tags:
+            col.addWidget(label("🏷 " + "  ·  ".join(html.escape(t) for t in entry.tags), "muted"))
+        state = health.expiry_state(entry)
+        if entry.expires is not None:
+            when = entry.expires.astimezone().strftime("%d-%m-%Y")
+            text = {"expired": T(f"⚠ Verlopen op {when}: vervang dit wachtwoord", f"⚠ Expired on {when}: replace this password"),
+                    "expiring": T(f"⚠ Verloopt op {when}", f"⚠ Expires on {when}")}.get(state, T(f"Verloopt op {when}", f"Expires on {when}"))
+            col.addWidget(label(text, "error" if state == "expired" else ("warning" if state else "muted")))
 
         if entry.username:
             col.addWidget(self._field(T("Gebruikersnaam", "Username"), entry.username, "username", secret=False))
@@ -356,6 +375,10 @@ class DetailPanel(QWidget):
         delete.clicked.connect(lambda: self.deleteRequested.emit(self._uid or ""))
         buttons.addWidget(edit)
         buttons.addWidget(delete)
+        if entry.history_count:
+            history = QPushButton(T(f"Geschiedenis ({entry.history_count})…", f"History ({entry.history_count})…"))
+            history.clicked.connect(lambda: self.historyRequested.emit(self._uid or ""))
+            buttons.addWidget(history)
         buttons.addStretch(1)
         col.addLayout(buttons)
         self.scroll.setWidget(body)
@@ -384,7 +407,12 @@ class DetailPanel(QWidget):
             toggle.setCheckable(True)
 
             def flip(on, s=shown, t=toggle):
-                s.setText(value if on else masked)
+                if on and key == "password" and look.readable():
+                    s.setTextFormat(Qt.TextFormat.RichText)
+                    s.setText(look.readable_html(value))
+                else:
+                    s.setTextFormat(Qt.TextFormat.PlainText)
+                    s.setText(value if on else masked)
                 t.setText(T("Verberg", "Hide") if on else T("Toon", "Show"))
             toggle.toggled.connect(flip)
             row.addWidget(toggle)
@@ -412,6 +440,9 @@ class VaultPage(QWidget):
     groupAction = Signal(str, str)            # new/rename/move/delete, groep-uuid
     attachmentAction = Signal(str, str, int)
     switchRequested = Signal(str)             # pad, "open" (ander bestand) of "new"
+    favoriteRequested = Signal(str, bool)
+    historyRequested = Signal(str)
+    sortChanged = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -422,6 +453,8 @@ class VaultPage(QWidget):
         self._recent: list = []
         self._current_path = ""
         self._trash_count = 0
+        self._used: dict = {}
+        self._sort = "name"
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 8)
 
@@ -463,6 +496,10 @@ class VaultPage(QWidget):
             ("favorite", T("Favoriet op het beginscherm aan/uit", "Favourite on the start screen on/off")),
             ("trash", T("Prullenbak…", "Recycle bin…")),
             (None, None),
+            ("health", T("Wachtwoordcontrole…", "Password check…")),
+            ("import", T("Importeren uit CSV (Chrome, Edge, Firefox, Bitwarden…)…", "Import from CSV (Chrome, Edge, Firefox, Bitwarden…)…")),
+            ("export", T("Exporteren naar CSV…", "Export to CSV…")),
+            (None, None),
             ("browser", T("Browserkoppeling…", "Browser integration…")),
             ("settings", T("Instellingen…", "Settings…")),
             ("updates", T("Controleren op updates", "Check for updates")),
@@ -497,8 +534,25 @@ class VaultPage(QWidget):
         mid = QVBoxLayout(middle)
         mid.setContentsMargins(0, 0, 0, 0)
         mid.setSpacing(4)
+        self.notice = label("", "notice")
+        self.notice.setTextFormat(Qt.TextFormat.RichText)
+        self.notice.linkActivated.connect(lambda _l: self.menuAction.emit("health"))
+        self.notice.setVisible(False)
+        mid.addWidget(self.notice)
+        bar = QHBoxLayout()
         self.location = label("", "muted", wrap=False)
-        mid.addWidget(self.location)
+        bar.addWidget(self.location, 1)
+        self.tag_filter = QComboBox()
+        self.tag_filter.setToolTip(T("Alleen items met dit label (in alle groepen)", "Only items with this label (in all groups)"))
+        self.tag_filter.currentIndexChanged.connect(lambda _i: self._fill_entries())
+        bar.addWidget(self.tag_filter)
+        self.sort_box = QComboBox()
+        for code, text in (("name", T("Op naam", "By name")), ("modified", T("Laatst gewijzigd", "Last modified")),
+                           ("used", T("Laatst gebruikt", "Last used")), ("created", T("Nieuwste eerst", "Newest first"))):
+            self.sort_box.addItem(text, code)
+        self.sort_box.currentIndexChanged.connect(self._sort_changed)
+        bar.addWidget(self.sort_box)
+        mid.addLayout(bar)
         self.model = QStandardItemModel(0, 4)
         self.model.setHorizontalHeaderLabels([T("Titel", "Title"), T("Gebruikersnaam", "Username"),
                                               T("Website", "Website"), T("Groep", "Group")])
@@ -508,8 +562,7 @@ class VaultPage(QWidget):
         self.table = QTableView()
         self.table.setObjectName("entries")
         self.table.setModel(self.proxy)
-        self.table.setSortingEnabled(True)
-        self.table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+        self.table.setItemDelegateForColumn(0, _GroupBarDelegate(self.table))
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -543,6 +596,8 @@ class VaultPage(QWidget):
         self.detail.editRequested.connect(self.editRequested)
         self.detail.deleteRequested.connect(self.deleteRequested)
         self.detail.attachmentAction.connect(self.attachmentAction)
+        self.detail.favoriteRequested.connect(self.favoriteRequested)
+        self.detail.historyRequested.connect(self.historyRequested)
         split.addWidget(self.detail)
         split.setStretchFactor(0, 2)
         split.setStretchFactor(1, 5)
@@ -569,8 +624,23 @@ class VaultPage(QWidget):
     # --- gegevens ----------------------------------------------------------
 
     def set_data(self, name: str, path: str, recent: list, groups: list[GroupData], entries: list[EntryData],
-                 keep: str | None = None, group: str | None = None, trash_count: int = 0) -> None:
+                 keep: str | None = None, group: str | None = None, trash_count: int = 0,
+                 tags: list[str] | None = None, used: dict | None = None, sort: str = "name") -> None:
         self._trash_count = trash_count
+        self._used = used or {}
+        self._sort = sort
+        self.sort_box.blockSignals(True)
+        self.sort_box.setCurrentIndex(max(0, self.sort_box.findData(sort)))
+        self.sort_box.blockSignals(False)
+        wanted = self.tag_filter.currentData()
+        self.tag_filter.blockSignals(True)
+        self.tag_filter.clear()
+        self.tag_filter.addItem(T("Alle labels", "All labels"), "")
+        for tag in tags or []:
+            self.tag_filter.addItem(f"🏷 {tag}", tag)
+        self.tag_filter.setCurrentIndex(max(0, self.tag_filter.findData(wanted or "")))
+        self.tag_filter.setVisible(bool(tags))
+        self.tag_filter.blockSignals(False)
         self.db_button.setText(f"{name}  ▾")
         self._current_path = path
         self._recent = recent
@@ -600,6 +670,8 @@ class VaultPage(QWidget):
                 self.tree.addTopLevelItem(item)
             else:
                 pic = look.group_icon(g)
+                if g.color:
+                    pic = look.color_dot(g.color, 16)
                 item = QTreeWidgetItem([("" if pic else "📁  ") + g.name + (f"   {count}" if count else "")])
                 if pic is not None:
                     item.setIcon(0, QIcon(pic))
@@ -620,16 +692,31 @@ class VaultPage(QWidget):
     def _fill_entries(self, keep: str | None = None):
         keep = keep or self.selected_uuid()
         needle = self.search.text().strip().lower()
-        if needle:
+        tag = self.tag_filter.currentData() or ""
+        if needle or tag:
             shown = [e for e in self._entries if needle in " ".join(
-                [e.title, e.username, e.url, e.notes] + [f.value for f in e.fields if not f.protected]).lower()]
-            self.location.setText(T(f"Zoekresultaten in alle groepen ({len(shown)})", f"Search results in all groups ({len(shown)})"))
+                [e.title, e.username, e.url, e.notes] + e.tags + [f.value for f in e.fields if not f.protected]).lower()]
+            if tag:
+                shown = [e for e in shown if tag.lower() in (t.lower() for t in e.tags)]
+            where = T(f"Label '{tag}'", f"Label '{tag}'") if tag and not needle else T("Zoekresultaten", "Search results")
+            self.location.setText(T(f"{where} in alle groepen ({len(shown)})", f"{where} in all groups ({len(shown)})"))
         else:
             shown = [e for e in self._entries if e.group_uuid == self._current_group]
             group = next((g for g in self._groups if g.uuid == self._current_group), None)
             where = group.path if group and group.path else T("Alles (hoofdgroep)", "All (root group)")
             self.location.setText(f"📁 {where}")
+        needle = needle or tag
         self.table.setColumnHidden(3, not needle)
+        shown = _ordered(shown, self._sort, self._used, look.favorites_top())
+        colors = {g.uuid: g.color for g in self._groups}
+        expiring = 0
+        for e in self._entries:
+            if health.expiry_state(e):
+                expiring += 1
+        if expiring:
+            self.notice.setText(T(f"⚠ {expiring} wachtwoord(en) verlopen of verlopen binnenkort. <a href='health'>Bekijken</a>",
+                                  f"⚠ {expiring} password(s) expired or expiring soon. <a href='health'>View</a>"))
+        self.notice.setVisible(bool(expiring))
         shown_details = look.details()
         self.table.setColumnHidden(1, shown_details in ("website", "none"))
         self.table.setColumnHidden(2, shown_details in ("username", "none"))
@@ -641,12 +728,17 @@ class VaultPage(QWidget):
         bold.setBold(True)
         for e in shown:
             row = []
-            for col, value in enumerate((e.title or T("(zonder titel)", "(untitled)"), e.username, host_of(e.url), e.group_path)):
+            state = health.expiry_state(e)
+            title = ("★ " if e.favorite else "") + ("⚠ " if state == "expired" else "") + (e.title or T("(zonder titel)", "(untitled)"))
+            for col, value in enumerate((title, e.username, host_of(e.url), e.group_path)):
                 item = QStandardItem(value)
                 item.setData(e.uuid, Qt.ItemDataRole.UserRole)
                 if col == 0:
                     item.setData(entry_icon(e, icon_size), Qt.ItemDataRole.DecorationRole)
+                    item.setData(colors.get(e.group_uuid, ""), _COLOR_ROLE)
                     item.setFont(bold)
+                    if state == "expired":
+                        item.setForeground(QColor(theme.colors()["ERROR"]))
                     if e.attachments:
                         item.setToolTip(T("Heeft bijlagen", "Has attachments"))
                 row.append(item)
@@ -716,6 +808,13 @@ class VaultPage(QWidget):
             return
         menu = QMenu(self)
         actions = {menu.addAction(T("Nieuwe subgroep…", "New subgroup…")): "new"}
+        colors = menu.addMenu(T("Kleur", "Colour"))
+        current = next((g.color for g in self._groups if g.uuid == uid), "")
+        for color in look.GROUP_COLORS:
+            action = colors.addAction(QIcon(look.color_dot(color, 16)), "✓" if color == current else "")
+            actions[action] = f"color:{color}"
+        colors.addSeparator()
+        actions[colors.addAction(T("Geen kleur", "No colour"))] = "color:"
         if uid != self._root:
             actions[menu.addAction(T("Naam wijzigen…", "Rename…"))] = "rename"
             actions[menu.addAction(T("Verplaatsen naar…", "Move to…"))] = "move"
@@ -755,6 +854,17 @@ class VaultPage(QWidget):
         if uid:
             signal.emit(uid)
 
+    def _toggle_favorite(self):
+        uid = self.selected_uuid()
+        entry = next((e for e in self._entries if e.uuid == uid), None)
+        if entry is not None:
+            self.favoriteRequested.emit(uid, not entry.favorite)
+
+    def _sort_changed(self, _index: int):
+        self._sort = self.sort_box.currentData() or "name"
+        self.sortChanged.emit(self._sort)
+        self._fill_entries()
+
     def _emit_field(self, field: str):
         uid = self.selected_uuid()
         if uid:
@@ -771,6 +881,7 @@ class VaultPage(QWidget):
             (T("Kopieer wachtwoord", "Copy password"), lambda: self._emit_field("password")),
             (T("Open website", "Open website"), lambda: self._emit_selected(self.openUrl)),
             (None, None),
+            (T("Vastzetten bovenaan / losmaken", "Pin to top / unpin"), self._toggle_favorite),
             (T("Bewerken", "Edit"), lambda: self._emit_selected(self.editRequested)),
             (T("Verwijderen", "Delete"), lambda: self._emit_selected(self.deleteRequested)),
         ]
@@ -783,3 +894,36 @@ class VaultPage(QWidget):
         chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
         if chosen in actions:
             actions[chosen]()
+
+
+_COLOR_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+class _GroupBarDelegate(QStyledItemDelegate):
+    """Een smalle streep in de kleur van de groep links van de titel."""
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        color = index.data(_COLOR_ROLE)
+        if color:
+            painter.save()
+            painter.fillRect(option.rect.x(), option.rect.y() + 4, 4, option.rect.height() - 8, QColor(color))
+            painter.restore()
+
+
+def _ordered(entries: list, sort: str, used: dict, favorites_top: bool) -> list:
+    """Volgorde in de lijst: vastgezette items eerst (als dat aan staat), dan volgens de gekozen sortering."""
+    def stamp(value):
+        return value.timestamp() if value is not None else 0.0
+    by_name = sorted(entries, key=lambda e: (e.title or "").lower())
+    if sort == "modified":
+        result = sorted(by_name, key=lambda e: stamp(e.modified), reverse=True)
+    elif sort == "used":
+        result = sorted(by_name, key=lambda e: used.get(e.uuid, 0), reverse=True)
+    elif sort == "created":
+        result = sorted(by_name, key=lambda e: stamp(e.created), reverse=True)
+    else:
+        result = by_name
+    if favorites_top:
+        result = [e for e in result if e.favorite] + [e for e in result if not e.favorite]
+    return result

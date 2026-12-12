@@ -20,7 +20,7 @@ BLACK = dict(DARK, BG="#000000", CARD="#121212", BORDER="#2a2a2a", MUTED="#9a9a9
 
 #: accentkleuren, gelijk aan Android: (naam NL, naam EN, licht, donker = op een donkere achtergrond)
 ACCENTS = {
-    "blue": ("NVict-blauw", "NVict blue", "#10a2dd", "#10a2dd"),
+    "blue": ("Blauw", "Blue", "#10a2dd", "#10a2dd"),
     "purple": ("Paars", "Purple", "#8559a5", "#a77fc6"),
     "green": ("Groen", "Green", "#23884c", "#3cbf72"),
     "orange": ("Oranje", "Orange", "#d2690a", "#f28c28"),

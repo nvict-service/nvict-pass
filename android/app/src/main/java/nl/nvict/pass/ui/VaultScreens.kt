@@ -96,6 +96,36 @@ import nl.nvict.pass.data.GroupItem
 import nl.nvict.pass.data.T
 import java.util.Locale
 import java.util.UUID
+import nl.nvict.pass.data.Health
+import nl.nvict.pass.data.Expiry
+import java.time.Instant
+import java.time.ZonedDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.automirrored.filled.Label
 
 // ------------------------------------------------------------------ lijst met groepen en items
 
@@ -112,25 +142,38 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
     var renaming by remember { mutableStateOf<GroupItem?>(null) }
     var moving by remember { mutableStateOf<GroupItem?>(null) }
     var confirmGroupDelete by remember { mutableStateOf<GroupItem?>(null) }
+    var coloring by remember { mutableStateOf<GroupItem?>(null) }
+    var sorting by remember { mutableStateOf(false) }
+    var tag by rememberSaveable { mutableStateOf("") }
+    val look = LocalAppearance.current
+    val allTags = remember(state.entries) {
+        state.entries.flatMap { it.tags }.distinctBy { it.lowercase(Locale.ROOT) }.sortedBy { it.lowercase(Locale.ROOT) }
+    }
+    if (tag.isNotEmpty() && allTags.none { it.equals(tag, ignoreCase = true) }) tag = ""
+    val groupColors = remember(state.groups) { state.groups.associate { it.uuid to parseColor(it.color) } }
+    val expiring = remember(state.entries) { state.entries.count { Health.expiry(it) != Health.Expiry.NONE } }
 
     val root = state.groups.firstOrNull { it.parent == null }
     val currentId = state.currentGroup ?: root?.uuid
     val current = state.groups.firstOrNull { it.uuid == currentId }
     val q = query.trim().lowercase(Locale.ROOT)
-    val searching = q.isNotEmpty()
+    val searching = q.isNotEmpty() || tag.isNotEmpty()
     val subgroups = if (searching) emptyList() else state.groups.filter { it.parent == currentId }
         .sortedBy { it.name.lowercase(Locale.ROOT) }
-    val items = if (searching) {
+    val found = if (searching) {
         state.entries.filter { e ->
-            e.title.lowercase(Locale.ROOT).contains(q) || e.username.lowercase(Locale.ROOT).contains(q) ||
+            (q.isEmpty() || e.title.lowercase(Locale.ROOT).contains(q) || e.username.lowercase(Locale.ROOT).contains(q) ||
                 e.url.lowercase(Locale.ROOT).contains(q) || e.notes.lowercase(Locale.ROOT).contains(q) ||
-                e.fields.any { !it.protected && it.value.lowercase(Locale.ROOT).contains(q) }
+                e.tags.any { it.lowercase(Locale.ROOT).contains(q) } ||
+                e.fields.any { !it.protected && it.value.lowercase(Locale.ROOT).contains(q) }) &&
+                (tag.isEmpty() || e.tags.any { it.equals(tag, ignoreCase = true) })
         }
     } else {
         state.entries.filter { it.groupUuid == currentId }
     }
+    val items = ordered(found, look, state.usedAt)
 
-    BackHandler { if (searching) query = "" else if (!vm.groupUp()) vm.lockVault() }
+    BackHandler { if (searching) { query = ""; tag = "" } else if (!vm.groupUp()) vm.lockVault() }
 
     fun copy(value: String, what: String) = copyWithToast(context, onCopy, value, what)
 
@@ -155,6 +198,12 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
                             DropdownMenuItem(text = { Text(T("Andere database", "Other database")) },
                                 leadingIcon = { Icon(Icons.Default.SwapHoriz, null) },
                                 onClick = { menu = false; switching = true })
+                            DropdownMenuItem(text = { Text(T("Sorteren", "Sort")) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, null) },
+                                onClick = { menu = false; sorting = true })
+                            DropdownMenuItem(text = { Text(T("Wachtwoordcontrole", "Password check")) },
+                                leadingIcon = { Icon(Icons.Default.HealthAndSafety, null) },
+                                onClick = { menu = false; vm.showHealth() })
                             DropdownMenuItem(
                                 text = { Text(T("Prullenbak", "Recycle bin") + if (state.trash.isNotEmpty()) " (${state.trash.size})" else "") },
                                 leadingIcon = { Icon(Icons.Default.Delete, null) },
@@ -183,6 +232,32 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
+            if (allTags.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(allTags, key = { "t$it" }) { t ->
+                        val on = t.equals(tag, ignoreCase = true)
+                        FilterChip(selected = on, onClick = { tag = if (on) "" else t },
+                            label = { Text(t) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Label, null, Modifier.size(16.dp)) })
+                    }
+                }
+            }
+            if (expiring > 0) {
+                Card(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clickable { vm.showHealth() },
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                ) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                        Spacer(Modifier.width(10.dp))
+                        Text(T("$expiring wachtwoord(en) verlopen of verlopen binnenkort. Tik om te bekijken.",
+                            "$expiring password(s) expired or expiring soon. Tap to view."),
+                            color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
             if (!searching) Breadcrumb(state.groups, currentId, root?.uuid, onOpen = { vm.openGroup(if (it == root?.uuid) null else it) })
             LazyColumn(
                 Modifier.fillMaxSize(),
@@ -196,8 +271,9 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
                     item(key = "divider") { Spacer(Modifier.height(6.dp)) }
                 }
                 items(items, key = { "e" + it.uuid }) { item ->
-                    EntryCard(item, showGroup = searching, onClick = { vm.showDetail(item.uuid) },
-                        onCopy = { copy(item.password, T("Wachtwoord", "Password")) })
+                    EntryCard(item, showGroup = searching, groupColor = item.groupUuid?.let { groupColors[it] },
+                        onClick = { vm.showDetail(item.uuid) },
+                        onCopy = { vm.markUsed(item.uuid); copy(item.password, T("Wachtwoord", "Password")) })
                 }
                 if (subgroups.isEmpty() && items.isEmpty()) {
                     item(key = "empty") {
@@ -224,6 +300,7 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
                 Column {
                     ActionRow(Icons.Default.Edit, T("Naam wijzigen", "Rename")) { groupMenu = null; renaming = group }
                     ActionRow(Icons.Default.Folder, T("Verplaatsen naar groep…", "Move to group…")) { groupMenu = null; moving = group }
+                    ActionRow(Icons.Default.Palette, T("Kleur…", "Colour…")) { groupMenu = null; coloring = group }
                     ActionRow(Icons.Default.Delete, T("Verwijderen", "Delete")) { groupMenu = null; confirmGroupDelete = group }
                 }
             },
@@ -249,6 +326,10 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
             dismissButton = { TextButton(onClick = { confirmGroupDelete = null }) { Text(T("Annuleren", "Cancel")) } },
         )
     }
+    coloring?.let { group ->
+        GroupColorDialog(group.color, onPick = { vm.setGroupColor(group.uuid, it); coloring = null }, onClose = { coloring = null })
+    }
+    if (sorting) SortDialog(look.sort, onClose = { sorting = false })
     if (switching) SwitchDatabaseDialog(vm, state, onClose = { switching = false })
     if (generator) GeneratorDialog(onClose = { generator = false }, onUse = null, onCopy = { copy(it, T("Wachtwoord", "Password")) })
 }
@@ -300,7 +381,8 @@ private fun GroupCard(group: GroupItem, onClick: () -> Unit, onMenu: () -> Unit)
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             leadingContent = {
                 val keepass = groupIconOrNull(group)
-                if (keepass != null) keepass() else Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(NVictColors.Purple),
+                if (keepass != null) keepass() else Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp))
+                    .background(parseColor(group.color) ?: NVictColors.Purple),
                     contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.Folder, null, tint = Color.White)
                 }
@@ -347,7 +429,7 @@ private fun listSpacing(): Int = when (LocalAppearance.current.density) {
 }
 
 @Composable
-private fun EntryCard(item: EntryItem, showGroup: Boolean, onClick: () -> Unit, onCopy: () -> Unit) {
+private fun EntryCard(item: EntryItem, showGroup: Boolean, groupColor: Color?, onClick: () -> Unit, onCopy: () -> Unit) {
     val look = LocalAppearance.current
     val (iconSize, vertical) = when (look.density) {
         "compact" -> 32 to 6
@@ -366,15 +448,28 @@ private fun EntryCard(item: EntryItem, showGroup: Boolean, onClick: () -> Unit, 
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         shape = RoundedCornerShape(if (look.density == "compact") 10.dp else 14.dp),
     ) {
+        val expiry = Health.expiry(item)
         Row(
-            Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = vertical.dp, bottom = vertical.dp),
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.width(4.dp).fillMaxHeight().background(groupColor ?: Color.Transparent))
+        Row(
+            Modifier.weight(1f).padding(start = 10.dp, end = 4.dp, top = vertical.dp, bottom = vertical.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             EntryIcon(item, iconSize)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(item.title.ifBlank { T("(zonder titel)", "(untitled)") }, fontWeight = FontWeight.SemiBold,
-                    style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (item.favorite) Icon(Icons.Default.Star, T("Vastgezet", "Pinned"), Modifier.size(16.dp).padding(end = 2.dp),
+                        tint = NVictColors.Warning)
+                    if (expiry == Health.Expiry.EXPIRED) Icon(Icons.Default.Warning, T("Verlopen", "Expired"),
+                        Modifier.size(16.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.error)
+                    Text(item.title.ifBlank { T("(zonder titel)", "(untitled)") }, fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = if (expiry == Health.Expiry.EXPIRED) MaterialTheme.colorScheme.error else Color.Unspecified)
+                }
                 if (sub.isNotBlank()) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (showGroup && item.groupPath.isNotEmpty()) {
@@ -393,6 +488,7 @@ private fun EntryCard(item: EntryItem, showGroup: Boolean, onClick: () -> Unit, 
             } else {
                 Spacer(Modifier.width(12.dp))
             }
+        }
         }
     }
 }
@@ -431,7 +527,10 @@ internal fun DetailScreen(vm: MainViewModel, state: UiState, uuid: UUID, onCopy:
         LaunchedEffect(uuid) { vm.showEntries() }
         return
     }
-    fun copy(value: String, what: String) = copyWithToast(context, onCopy, value, what)
+    fun copy(value: String, what: String) {
+        vm.markUsed(uuid)
+        copyWithToast(context, onCopy, value, what)
+    }
 
     Scaffold(
         topBar = {
@@ -439,6 +538,14 @@ internal fun DetailScreen(vm: MainViewModel, state: UiState, uuid: UUID, onCopy:
                 title = { Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(onClick = vm::showEntries) { Icon(Icons.AutoMirrored.Filled.ArrowBack, T("Terug", "Back")) } },
                 actions = {
+                    IconButton(onClick = { vm.setEntryFavorite(uuid, !item.favorite) }) {
+                        Icon(if (item.favorite) Icons.Default.Star else Icons.Default.StarBorder,
+                            if (item.favorite) T("Losmaken", "Unpin") else T("Vastzetten bovenaan", "Pin to the top"),
+                            tint = if (item.favorite) NVictColors.Warning else LocalContentColor.current)
+                    }
+                    if (item.historyCount > 0) IconButton(onClick = { vm.showHistory(uuid) }) {
+                        Icon(Icons.Default.History, T("Geschiedenis", "History"))
+                    }
                     IconButton(onClick = { vm.showEdit(uuid) }) { Icon(Icons.Default.Edit, T("Bewerken", "Edit")) }
                     IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, T("Verwijderen", "Delete")) }
                 },
@@ -462,6 +569,29 @@ internal fun DetailScreen(vm: MainViewModel, state: UiState, uuid: UUID, onCopy:
                         }
                     }
                 }
+            }
+            if (item.tags.isNotEmpty()) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item.tags.forEach { t ->
+                        AssistChip(onClick = {}, label = { Text(t) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Label, null, Modifier.size(16.dp)) })
+                    }
+                }
+            }
+            item.expires?.let { at ->
+                val state_ = Health.expiry(item)
+                Text(
+                    when (state_) {
+                        Health.Expiry.EXPIRED -> T("⚠ Verlopen op ${formatDay(at)}: vervang dit wachtwoord", "⚠ Expired on ${formatDay(at)}: replace this password")
+                        Health.Expiry.EXPIRING -> T("⚠ Verloopt op ${formatDay(at)}", "⚠ Expires on ${formatDay(at)}")
+                        Health.Expiry.NONE -> T("Verloopt op ${formatDay(at)}", "Expires on ${formatDay(at)}")
+                    },
+                    color = when (state_) {
+                        Health.Expiry.EXPIRED -> MaterialTheme.colorScheme.error
+                        Health.Expiry.EXPIRING -> NVictColors.Warning
+                        Health.Expiry.NONE -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
             }
             Spacer(Modifier.height(4.dp))
             if (item.username.isNotEmpty()) FieldCard(T("Gebruikersnaam", "Username"), item.username, secret = false,
@@ -539,7 +669,11 @@ private fun FieldCard(
             Column(Modifier.weight(1f)) {
                 Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 Text(
-                    if (visible) value else "•".repeat(value.length.coerceIn(8, 16)),
+                    when {
+                        !visible -> AnnotatedString("•".repeat(value.length.coerceIn(8, 16)))
+                        secret && LocalAppearance.current.readable -> readablePassword(value)
+                        else -> AnnotatedString(value)
+                    },
                     fontFamily = if (secret) FontFamily.Monospace else FontFamily.Default,
                     maxLines = if (multiline) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
                 )
@@ -570,18 +704,52 @@ internal fun EditScreen(vm: MainViewModel, state: UiState, uuid: UUID?) {
     var pickingGroup by remember { mutableStateOf(false) }
     var editingField by remember { mutableStateOf<Int?>(null) }
     var icon by rememberSaveable { mutableStateOf<Int?>(null) }   // null = ongewijzigd
+    var tagsText by rememberSaveable { mutableStateOf(existing?.tags?.joinToString(", ") ?: "") }
+    var expires by rememberSaveable { mutableStateOf(existing?.expires?.toEpochMilli()) }
+    var pickingDate by remember { mutableStateOf(false) }
+    val knownTags = remember(state.entries) {
+        state.entries.flatMap { it.tags }.distinctBy { it.lowercase(Locale.ROOT) }.sortedBy { it.lowercase(Locale.ROOT) }
+    }
     var pickingIcon by remember { mutableStateOf(false) }
     val showIcon = LocalAppearance.current.icons == "keepass"
     var error by remember { mutableStateOf("") }
     var generator by remember { mutableStateOf(false) }
     val back = { if (uuid != null) vm.showDetail(uuid) else vm.showEntries() }
     BackHandler { back() }
+    fun saveNow() {
+        val names = fields.map { it.name.trim() }
+        error = when {
+            title.isBlank() -> T("Geef het item een titel.", "Give the item a title.")
+            names.size != names.toSet().size -> T("Twee extra velden hebben dezelfde naam.", "Two extra fields have the same name.")
+            else -> ""
+        }
+        if (error.isEmpty()) {
+            val fixedUrl = url.trim().let {
+                if (it.isNotEmpty() && !it.contains("://") && !it.startsWith("androidapp:")) "https://$it" else it
+            }
+            vm.save(uuid, title.trim(), username.trim(), password, fixedUrl, notes,
+                fields.map { it.copy(name = it.name.trim()) }, group, icon,
+                tagsText.split(',').map { it.trim() }.filter { it.isNotEmpty() },
+                Expiry(expires?.let { Instant.ofEpochMilli(it) }))
+        }
+    }
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(if (uuid == null) T("Nieuw item", "New item") else T("Item bewerken", "Edit item")) },
                 navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, T("Terug", "Back")) } },
+                actions = {
+                    IconButton(onClick = ::saveNow, enabled = !state.busy) { Icon(Icons.Default.Check, T("Opslaan", "Save")) }
+                },
             )
+        },
+        bottomBar = {
+            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp) {
+                Button(onClick = ::saveNow, enabled = !state.busy,
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Text(T("Opslaan", "Save"))
+                }
+            }
         },
     ) { padding ->
         Column(
@@ -618,6 +786,41 @@ internal fun EditScreen(vm: MainViewModel, state: UiState, uuid: UUID?) {
                 Text(T("Groep: ", "Group: ") + (groupItem?.takeIf { it.parent != null }?.path ?: T("Alles (hoofdgroep)", "All (root group)")),
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            OutlinedTextField(tagsText, { tagsText = it }, label = { Text(T("Labels", "Labels")) },
+                placeholder = { Text(T("Bijvoorbeeld: werk, bank", "For example: work, bank")) },
+                supportingText = { Text(T("Gescheiden door komma's", "Separated by commas")) },
+                singleLine = true, modifier = Modifier.fillMaxWidth())
+            val chosen = tagsText.split(',').map { it.trim().lowercase(Locale.ROOT) }.toSet()
+            val suggestions = knownTags.filter { it.lowercase(Locale.ROOT) !in chosen }
+            if (suggestions.isNotEmpty()) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    suggestions.forEach { t ->
+                        SuggestionChip(onClick = {
+                            tagsText = (tagsText.split(',').map { it.trim() }.filter { it.isNotEmpty() } + t).joinToString(", ")
+                        }, label = { Text("+ $t") })
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text(T("Verloopt", "Expires"))
+                    Text(expires?.let { formatDay(Instant.ofEpochMilli(it)) } ?: T("Nooit", "Never"),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (expires != null) TextButton(onClick = { pickingDate = true }) { Text(T("Datum", "Date")) }
+                Switch(checked = expires != null, onCheckedChange = { on ->
+                    expires = if (on) ZonedDateTime.now().plusYears(1).withHour(23).withMinute(59).toInstant().toEpochMilli() else null
+                })
+            }
+            if (expires != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(3L to T("+3 mnd", "+3 mo"), 6L to T("+6 mnd", "+6 mo"), 12L to T("+1 jaar", "+1 yr")).forEach { (months, text) ->
+                        SuggestionChip(onClick = {
+                            expires = ZonedDateTime.now().plusMonths(months).withHour(23).withMinute(59).toInstant().toEpochMilli()
+                        }, label = { Text(text) })
+                    }
+                }
+            }
             OutlinedTextField(notes, { notes = it }, label = { Text(T("Notities", "Notes")) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp))
 
@@ -647,22 +850,24 @@ internal fun EditScreen(vm: MainViewModel, state: UiState, uuid: UUID?) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             ErrorText(error.ifEmpty { state.error })
-            Button(onClick = {
-                val names = fields.map { it.name.trim() }
-                error = when {
-                    title.isBlank() -> T("Geef het item een titel.", "Give the item a title.")
-                    names.size != names.toSet().size -> T("Twee extra velden hebben dezelfde naam.", "Two extra fields have the same name.")
-                    else -> ""
-                }
-                if (error.isEmpty()) {
-                    val fixedUrl = url.trim().let {
-                        if (it.isNotEmpty() && !it.contains("://") && !it.startsWith("androidapp:")) "https://$it" else it
-                    }
-                    vm.save(uuid, title.trim(), username.trim(), password, fixedUrl, notes,
-                        fields.map { it.copy(name = it.name.trim()) }, group, icon)
-                }
-            }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text(T("Opslaan", "Save")) }
         }
+    }
+    if (pickingDate) {
+        val picker = rememberDatePickerState(initialSelectedDateMillis = expires)
+        DatePickerDialog(
+            onDismissRequest = { pickingDate = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    picker.selectedDateMillis?.let { millis ->
+                        // de datumkiezer geeft middernacht UTC; einde van die dag in de eigen tijdzone
+                        val day = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                        expires = day.atTime(23, 59).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                    }
+                    pickingDate = false
+                }) { Text(T("OK", "OK")) }
+            },
+            dismissButton = { TextButton(onClick = { pickingDate = false }) { Text(T("Annuleren", "Cancel")) } },
+        ) { DatePicker(state = picker) }
     }
     if (generator) GeneratorDialog(onClose = { generator = false }, onUse = { password = it; generator = false }, onCopy = null)
     if (pickingGroup) GroupPicker(T("Groep kiezen", "Choose group"), state.groups, group,

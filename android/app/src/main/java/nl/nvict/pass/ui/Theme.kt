@@ -43,7 +43,7 @@ class AccentColor(val key: String, val nl: String, val en: String, val light: Co
 
 /** Dezelfde kleuren als op Windows. */
 val ACCENTS = listOf(
-    AccentColor("blue", "NVict-blauw", "NVict blue", Color(0xFF10A2DD), Color(0xFF10A2DD)),
+    AccentColor("blue", "Blauw", "Blue", Color(0xFF10A2DD), Color(0xFF10A2DD)),
     AccentColor("purple", "Paars", "Purple", Color(0xFF8559A5), Color(0xFFA77FC6)),
     AccentColor("green", "Groen", "Green", Color(0xFF23884C), Color(0xFF3CBF72)),
     AccentColor("orange", "Oranje", "Orange", Color(0xFFD2690A), Color(0xFFF28C28)),

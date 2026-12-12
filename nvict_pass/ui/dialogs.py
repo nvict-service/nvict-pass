@@ -5,13 +5,15 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QUrl
+from datetime import datetime
+
+from PySide6.QtCore import QDate, QSize, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout,
-    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
-    QPushButton, QRadioButton, QSlider, QSpinBox, QTableWidget, QTableWidgetItem, QTextBrowser, QToolButton,
-    QVBoxLayout,
+    QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDateEdit, QDialog, QDialogButtonBox,
+    QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QRadioButton, QSlider, QSpinBox, QTableWidget,
+    QTableWidgetItem, QTextBrowser, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 import version
@@ -20,7 +22,7 @@ from ..core import cloud, generator, keyfile as keyfilemod, strength
 from ..core.settings import Settings
 from ..core.vault import CustomField
 from . import look, theme
-from ..core.icons import KEEPASS_ICONS
+from ..core.icons import PICKER_ORDER
 from .i18n import T
 from .resources import resource_path
 from .widgets import PasswordEdit, StrengthBar, label, primary
@@ -40,25 +42,45 @@ def _buttons(dialog: QDialog, ok_text: str) -> QDialogButtonBox:
 # ------------------------------------------------------------------ generator
 
 class GeneratorDialog(QDialog):
-    """Sterk wachtwoord maken. Met `use_button` verschijnt de knop 'Gebruiken'."""
+    """Sterk wachtwoord of woordenzin maken. Met `use_button` verschijnt de knop 'Gebruiken'."""
 
     _options = generator.GeneratorOptions()  # onthouden zolang de app draait
+    _phrase = generator.PassphraseOptions()
+    _mode = "password"
 
     def __init__(self, parent=None, use_button: bool = False, clipboard=None):
         super().__init__(parent)
         self.setWindowTitle(T("Wachtwoordgenerator", "Password generator"))
-        self.setMinimumWidth(460)
+        self.setMinimumWidth(480)
         self._clipboard = clipboard
         opts = GeneratorDialog._options
+        phrase = GeneratorDialog._phrase
         layout = QVBoxLayout(self)
+
+        modes = QHBoxLayout()
+        self.m_password = QRadioButton(T("Wachtwoord", "Password"))
+        self.m_phrase = QRadioButton(T("Woordenzin (makkelijk te typen)", "Passphrase (easy to type)"))
+        (self.m_phrase if GeneratorDialog._mode == "phrase" else self.m_password).setChecked(True)
+        modes.addWidget(self.m_password)
+        modes.addWidget(self.m_phrase)
+        modes.addStretch(1)
+        layout.addLayout(modes)
 
         self.output = QLineEdit()
         self.output.setReadOnly(True)
         self.output.setProperty("mono", True)
         layout.addWidget(self.output)
+        self.readable = QLabel()
+        self.readable.setTextFormat(Qt.TextFormat.RichText)
+        self.readable.setVisible(look.readable())
+        layout.addWidget(self.readable)
         self.strength = StrengthBar()
         layout.addWidget(self.strength)
 
+        # wachtwoord
+        self.password_box = QWidget()
+        pbox = QVBoxLayout(self.password_box)
+        pbox.setContentsMargins(0, 0, 0, 0)
         grid = QGridLayout()
         grid.addWidget(QLabel(T("Lengte", "Length")), 0, 0)
         self.slider = QSlider(Qt.Orientation.Horizontal)
@@ -72,8 +94,7 @@ class GeneratorDialog(QDialog):
         self.spin.valueChanged.connect(self.regenerate)
         grid.addWidget(self.slider, 0, 1)
         grid.addWidget(self.spin, 0, 2)
-        layout.addLayout(grid)
-
+        pbox.addLayout(grid)
         self.c_lower = QCheckBox(T("Kleine letters (a-z)", "Lower case (a-z)"))
         self.c_upper = QCheckBox(T("Hoofdletters (A-Z)", "Upper case (A-Z)"))
         self.c_digits = QCheckBox(T("Cijfers (0-9)", "Digits (0-9)"))
@@ -83,10 +104,38 @@ class GeneratorDialog(QDialog):
                            (self.c_symbols, opts.symbols), (self.c_ambiguous, opts.avoid_ambiguous)):
             box.setChecked(value)
             box.toggled.connect(self.regenerate)
-            layout.addWidget(box)
+            pbox.addWidget(box)
+        layout.addWidget(self.password_box)
+
+        # woordenzin
+        self.phrase_box = QWidget()
+        form = QFormLayout(self.phrase_box)
+        form.setContentsMargins(0, 0, 0, 0)
+        self.words = QSpinBox()
+        self.words.setRange(generator.MIN_WORDS, generator.MAX_WORDS)
+        self.words.setValue(phrase.words)
+        self.words.valueChanged.connect(self.regenerate)
+        form.addRow(T("Aantal woorden", "Number of words"), self.words)
+        self.separator = QComboBox()
+        for sep, text in (("-", T("Streepje  -", "Dash  -")), (".", T("Punt  .", "Dot  .")), ("_", T("Liggend streepje  _", "Underscore  _")),
+                          (" ", T("Spatie", "Space")), ("", T("Niets", "Nothing"))):
+            self.separator.addItem(text, sep)
+        self.separator.setCurrentIndex(max(0, self.separator.findData(phrase.separator)))
+        self.separator.currentIndexChanged.connect(self.regenerate)
+        form.addRow(T("Tussen de woorden", "Between the words"), self.separator)
+        self.capitalize = QCheckBox(T("Hoofdletter aan het begin van elk woord", "Capital letter at the start of each word"))
+        self.capitalize.setChecked(phrase.capitalize)
+        self.capitalize.toggled.connect(self.regenerate)
+        form.addRow("", self.capitalize)
+        self.number = QCheckBox(T("Getal aan het eind", "Number at the end"))
+        self.number.setChecked(phrase.number)
+        self.number.toggled.connect(self.regenerate)
+        form.addRow("", self.number)
+        layout.addWidget(self.phrase_box)
+        self.m_password.toggled.connect(self.regenerate)
 
         row = QHBoxLayout()
-        again = QPushButton(T("Nieuw wachtwoord", "New password"))
+        again = QPushButton(T("Opnieuw", "Again"))
         again.clicked.connect(self.regenerate)
         row.addWidget(again)
         row.addStretch(1)
@@ -115,11 +164,22 @@ class GeneratorDialog(QDialog):
         )
 
     def regenerate(self, *_):
-        opts = self._current_options()
-        GeneratorDialog._options = opts
-        pw = generator.generate(opts)
+        phrase_mode = self.m_phrase.isChecked()
+        self.password_box.setVisible(not phrase_mode)
+        self.phrase_box.setVisible(phrase_mode)
+        if phrase_mode:
+            opts = generator.PassphraseOptions(words=self.words.value(), separator=self.separator.currentData() or "",
+                                               capitalize=self.capitalize.isChecked(), number=self.number.isChecked())
+            GeneratorDialog._phrase, GeneratorDialog._mode = opts, "phrase"
+            pw = generator.passphrase(opts)
+        else:
+            opts = self._current_options()
+            GeneratorDialog._options, GeneratorDialog._mode = opts, "password"
+            pw = generator.generate(opts)
         self.output.setText(pw)
+        self.readable.setText(look.readable_html(pw))
         self.strength.update_for(pw)
+        self.adjustSize()
 
     def password(self) -> str:
         return self.output.text()
@@ -135,7 +195,8 @@ class GeneratorDialog(QDialog):
 class EntryDialog(QDialog):
     """Item maken of bewerken: standaardvelden, groep, notities en extra velden (zoals KeePass)."""
 
-    def __init__(self, parent=None, entry=None, clipboard=None, groups=None, group: str | None = None):
+    def __init__(self, parent=None, entry=None, clipboard=None, groups=None, group: str | None = None,
+                 tags: list[str] | None = None):
         super().__init__(parent)
         self._clipboard = clipboard
         self._icon: int | None = None          # None = ongewijzigd
@@ -161,9 +222,34 @@ class EntryDialog(QDialog):
             self.group.addItem(text, g.uuid)
         self.notes = QPlainTextEdit()
         self.notes.setFixedHeight(80)
+        self.tags = QLineEdit()
+        self.tags.setPlaceholderText(T("Bijvoorbeeld: werk, bank (gescheiden door komma's)", "For example: work, bank (separated by commas)"))
+        if tags:
+            self.tags.setToolTip(T("Bestaande labels: ", "Existing labels: ") + ", ".join(tags))
+            completer = QCompleter(tags, self)
+            completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+            self.tags.setCompleter(completer)
+        expiry_row = QHBoxLayout()
+        self.expires = QCheckBox(T("Verloopt op", "Expires on"))
+        self.expiry = QDateEdit()
+        self.expiry.setCalendarPopup(True)
+        self.expiry.setDisplayFormat("dd-MM-yyyy")
+        self.expiry.setDate(QDate.currentDate().addYears(1))
+        self.expiry.setEnabled(False)
+        self.expires.toggled.connect(self.expiry.setEnabled)
+        expiry_row.addWidget(self.expires)
+        expiry_row.addWidget(self.expiry)
+        for months, text in ((3, T("+3 mnd", "+3 mo")), (6, T("+6 mnd", "+6 mo")), (12, T("+1 jaar", "+1 yr"))):
+            quick = QToolButton()
+            quick.setText(text)
+            quick.clicked.connect(lambda _=False, m=months: (self.expires.setChecked(True),
+                                                              self.expiry.setDate(QDate.currentDate().addMonths(m))))
+            expiry_row.addWidget(quick)
+        expiry_row.addStretch(1)
         if look.keepass_mode():
             title_row = QHBoxLayout()
             self.icon_button = QToolButton()
+            self.icon_button.setAutoRaise(True)
             self.icon_button.setToolTip(T("Pictogram kiezen", "Choose icon"))
             self.icon_button.setIconSize(QSize(28, 28))
             self.icon_button.clicked.connect(self._pick_icon)
@@ -179,6 +265,8 @@ class EntryDialog(QDialog):
         form.addRow(T("Website", "Website"), self.url)
         if groups:
             form.addRow(T("Groep", "Group"), self.group)
+        form.addRow(T("Labels", "Labels"), self.tags)
+        form.addRow("", expiry_row)
         form.addRow(T("Notities", "Notes"), self.notes)
         layout.addLayout(form)
 
@@ -211,6 +299,11 @@ class EntryDialog(QDialog):
             self.password.setText(entry.password)
             self.url.setText(entry.url)
             self.notes.setPlainText(entry.notes)
+            self.tags.setText(", ".join(entry.tags))
+            if entry.expires is not None:
+                local = entry.expires.astimezone()
+                self.expires.setChecked(True)
+                self.expiry.setDate(QDate(local.year, local.month, local.day))
             for f in entry.fields:
                 self._add_field(f.name, f.value, f.protected)
             group = entry.group_uuid or group
@@ -290,7 +383,134 @@ class EntryDialog(QDialog):
             "notes": self.notes.toPlainText(), "fields": self._field_values(),
             "group": self.group.currentData() if self.group.count() else None,
             "icon": self._icon,
+            "tags": [t.strip() for t in self.tags.text().split(",") if t.strip()],
+            "expires": self._expiry_value(),
         }
+
+    def _expiry_value(self):
+        if not self.expires.isChecked():
+            return None
+        d = self.expiry.date()
+        # einde van de dag, lokale tijd
+        return datetime(d.year(), d.month(), d.day(), 23, 59).astimezone()
+
+
+class HealthDialog(QDialog):
+    """Wachtwoordcontrole: zwakke, dubbel gebruikte, oude en verlopen wachtwoorden. Dubbelklik opent het item."""
+
+    def __init__(self, parent, result, on_open):
+        super().__init__(parent)
+        self.setWindowTitle(T("Wachtwoordcontrole", "Password check"))
+        self.setMinimumSize(560, 480)
+        layout = QVBoxLayout(self)
+        if not result.problems:
+            layout.addWidget(label(T("✓ Alles in orde: geen zwakke, dubbele, oude of verlopen wachtwoorden.",
+                                     "✓ All good: no weak, reused, old or expired passwords."), "notice"))
+        layout.addWidget(label(T("Alles wordt op deze pc gecontroleerd; er gaat niets naar internet. "
+                                 "Dubbelklik op een item om het te openen.",
+                                 "Everything is checked on this PC; nothing goes to the internet. "
+                                 "Double-click an item to open it."), "muted"))
+        self.tree = QTreeWidget()
+        self.tree.setHeaderHidden(True)
+        sections = (
+            (T("Verlopen", "Expired"), result.expired, T("de vervaldatum is voorbij", "the expiry date has passed")),
+            (T("Verloopt binnenkort", "Expiring soon"), result.expiring, T("binnen 14 dagen", "within 14 days")),
+            (T("Zwak", "Weak"), result.weak, T("makkelijk te raden", "easy to guess")),
+            (T("Ouder dan een jaar", "Older than a year"), result.old, T("al lang niet gewijzigd", "not changed for a long time")),
+        )
+        for title, items, hint in sections:
+            if items:
+                top = QTreeWidgetItem([f"{title} ({len(items)}) — {hint}"])
+                for e in items:
+                    child = QTreeWidgetItem([f"{e.title or T('(zonder titel)', '(untitled)')}   {e.username}"])
+                    child.setData(0, Qt.ItemDataRole.UserRole, e.uuid)
+                    top.addChild(child)
+                self.tree.addTopLevelItem(top)
+        if result.reused:
+            top = QTreeWidgetItem([T(f"Dubbel gebruikt ({sum(len(g) for g in result.reused)}) — hetzelfde wachtwoord op meer plekken",
+                                     f"Reused ({sum(len(g) for g in result.reused)}) — the same password in more places")])
+            for number, group in enumerate(result.reused, 1):
+                sub = QTreeWidgetItem([T(f"Wachtwoord {number}: {len(group)} items", f"Password {number}: {len(group)} items")])
+                for e in group:
+                    child = QTreeWidgetItem([f"{e.title or T('(zonder titel)', '(untitled)')}   {e.username}"])
+                    child.setData(0, Qt.ItemDataRole.UserRole, e.uuid)
+                    sub.addChild(child)
+                top.addChild(sub)
+            self.tree.addTopLevelItem(top)
+        self.tree.expandAll()
+        self.tree.itemDoubleClicked.connect(self._open)
+        self._on_open = on_open
+        layout.addWidget(self.tree, 1)
+        close = QDialogButtonBox()
+        close.addButton(QPushButton(T("Sluiten", "Close")), QDialogButtonBox.ButtonRole.RejectRole)
+        close.rejected.connect(self.reject)
+        layout.addWidget(close)
+
+    def _open(self, item, _column):
+        uid = item.data(0, Qt.ItemDataRole.UserRole)
+        if uid:
+            self._on_open(uid)
+            self.accept()
+
+
+class HistoryDialog(QDialog):
+    """Eerdere versies van een item bekijken en terugzetten."""
+
+    def __init__(self, parent, title: str, versions, on_restore):
+        super().__init__(parent)
+        self.setWindowTitle(T(f"Geschiedenis van {title}", f"History of {title}"))
+        self.setMinimumSize(620, 420)
+        self._versions = versions
+        layout = QVBoxLayout(self)
+        layout.addWidget(label(T("Elke wijziging bewaart de vorige versie. Terugzetten maakt van een oude versie weer de "
+                                 "huidige; de huidige versie komt dan zelf in de geschiedenis.",
+                                 "Every change keeps the previous version. Restoring makes an old version current again; "
+                                 "the current version then goes into the history itself."), "muted"))
+        self.table = QTableWidget(len(versions), 4)
+        self.table.setHorizontalHeaderLabels([T("Gewijzigd", "Modified"), T("Titel", "Title"),
+                                              T("Gebruikersnaam", "Username"), T("Wachtwoord", "Password")])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        header = self.table.horizontalHeader()
+        for col in range(4):
+            header.setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self.table, 1)
+        self.show_pw = QCheckBox(T("Wachtwoorden tonen", "Show passwords"))
+        self.show_pw.toggled.connect(self._fill)
+        layout.addWidget(self.show_pw)
+        row = QHBoxLayout()
+        restore = primary(QPushButton(T("Deze versie terugzetten", "Restore this version")))
+        restore.clicked.connect(self._restore)
+        row.addWidget(restore)
+        row.addStretch(1)
+        close = QPushButton(T("Sluiten", "Close"))
+        close.clicked.connect(self.reject)
+        row.addWidget(close)
+        layout.addLayout(row)
+        self._on_restore = on_restore
+        self._fill()
+        if versions:
+            self.table.selectRow(0)
+
+    def _fill(self, *_):
+        for r, v in enumerate(self._versions):
+            when = v.modified.astimezone().strftime("%d-%m-%Y %H:%M") if v.modified else ""
+            password = v.password if self.show_pw.isChecked() else "•" * min(max(len(v.password), 8), 16)
+            for c, text in enumerate((when, v.title, v.username, password)):
+                self.table.setItem(r, c, QTableWidgetItem(text))
+
+    def _restore(self):
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            return
+        version = self._versions[rows[0].row()]
+        when = version.modified.astimezone().strftime("%d-%m-%Y %H:%M") if version.modified else ""
+        if QMessageBox.question(self, T("Terugzetten", "Restore"), T(
+                f"De versie van {when} terugzetten?", f"Restore the version of {when}?")) == QMessageBox.StandardButton.Yes:
+            self._on_restore(version.index)
+            self.accept()
 
 
 class IconPickerDialog(QDialog):
@@ -303,7 +523,7 @@ class IconPickerDialog(QDialog):
         layout = QVBoxLayout(self)
         grid = QGridLayout()
         grid.setSpacing(6)
-        for index in range(len(KEEPASS_ICONS)):
+        for position, index in enumerate(PICKER_ORDER):
             button = QToolButton()
             button.setIcon(QIcon(look.keepass_icon(index, "", 32)))
             button.setIconSize(QSize(32, 32))
@@ -311,7 +531,7 @@ class IconPickerDialog(QDialog):
             button.setChecked(index == current)
             button.setStyleSheet(f"QToolButton:checked {{ border: 2px solid {theme.colors()['ACCENT']}; }}")
             button.clicked.connect(lambda _=False, i=index: self._pick(i))
-            grid.addWidget(button, index // 10, index % 10)
+            grid.addWidget(button, position // 12, position % 12)
         layout.addLayout(grid)
         close = QDialogButtonBox()
         close.addButton(QPushButton(T("Annuleren", "Cancel")), QDialogButtonBox.ButtonRole.RejectRole)
@@ -626,10 +846,35 @@ class SettingsDialog(QDialog):
                               ("none", T("Alleen de titel", "Title only"))), settings.list_details)
         looks.addRow(T("Kolommen", "Columns"), self.details)
         self.icon_style = combo((("letter", T("Gekleurd rondje met letter", "Coloured circle with letter")),
-                                 ("keepass", T("Pictogram uit KeePass (kiezen bij Bewerken)", "Icon from KeePass (choose when editing)"))),
+                                 ("keepass", T("Pictogram (kiezen bij Bewerken)", "Icon (choose when editing)"))),
                                 settings.icon_style)
         looks.addRow(T("Pictogrammen", "Icons"), self.icon_style)
+        self.favorites_top = QCheckBox(T("Vastgezette items (★) bovenaan", "Pinned items (★) at the top"))
+        self.favorites_top.setChecked(settings.favorites_top)
+        looks.addRow("", self.favorites_top)
+        self.readable = QCheckBox(T("Wachtwoord leesbaar tonen (gekleurde cijfers en tekens)",
+                                    "Show passwords readably (coloured digits and symbols)"))
+        self.readable.setChecked(settings.readable_passwords)
+        looks.addRow("", self.readable)
         layout.addLayout(looks)
+
+        layout.addWidget(label(T("Automatische back-up", "Automatic backup"), "section"))
+        layout.addWidget(label(T("Na elke wijziging een kopie van de database in deze map (bijvoorbeeld op de NAS). "
+                                 "Eén bestand per dag, de laatste 10 blijven staan. Openen met hetzelfde hoofdwachtwoord.",
+                                 "After every change a copy of the database in this folder (for example on the NAS). "
+                                 "One file per day, the last 10 are kept. Open with the same master password."), "muted"))
+        backup_row = QHBoxLayout()
+        self.backup_dir = QLineEdit(settings.auto_backup_dir)
+        self.backup_dir.setPlaceholderText(T("Uit", "Off"))
+        self.backup_dir.setReadOnly(True)
+        choose = QPushButton(T("Kies map…", "Choose folder…"))
+        choose.clicked.connect(self._choose_backup_dir)
+        off = QPushButton(T("Uit", "Off"))
+        off.clicked.connect(lambda: self.backup_dir.setText(""))
+        backup_row.addWidget(self.backup_dir, 1)
+        backup_row.addWidget(choose)
+        backup_row.addWidget(off)
+        layout.addLayout(backup_row)
 
         layout.addWidget(label(T("Beveiliging", "Security"), "section"))
         form = QFormLayout()
@@ -671,6 +916,12 @@ class SettingsDialog(QDialog):
                                  "A different language is fully applied after restarting NVict Pass."), "muted"))
         layout.addWidget(_buttons(self, T("Opslaan", "Save")))
 
+    def _choose_backup_dir(self):
+        folder = QFileDialog.getExistingDirectory(self, T("Map voor de automatische back-up", "Folder for the automatic backup"),
+                                                  self.backup_dir.text() or str(Path.home()))
+        if folder:
+            self.backup_dir.setText(str(Path(folder)))
+
     def accept(self):
         s = self.settings
         s.language = self.language.currentData()
@@ -681,6 +932,9 @@ class SettingsDialog(QDialog):
         s.density = self.density.currentData()
         s.list_details = self.details.currentData()
         s.icon_style = self.icon_style.currentData()
+        s.favorites_top = self.favorites_top.isChecked()
+        s.readable_passwords = self.readable.isChecked()
+        s.auto_backup_dir = self.backup_dir.text().strip()
         s.autolock_minutes = self.autolock.value()
         s.clipboard_seconds = self.clipboard.value()
         if self.hello_days.value() > 0:

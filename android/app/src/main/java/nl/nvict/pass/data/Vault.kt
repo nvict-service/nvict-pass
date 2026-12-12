@@ -279,6 +279,11 @@ class Vault private constructor(
         save()
     }
 
+    /** Meteen een automatische back-up maken van het bestand zoals het nu is opgeslagen. */
+    fun backupNow() {
+        AutoBackup.afterSave(context, name, Storage.read(context, uri))
+    }
+
     /** Vastzetten bovenaan de lijst; reist mee naar andere apparaten (zonder geschiedenis). */
     fun setFavorite(uuid: UUID, favorite: Boolean) {
         val entry = findEntry(uuid) ?: return

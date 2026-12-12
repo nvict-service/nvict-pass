@@ -14,9 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -24,31 +25,33 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import nl.nvict.pass.data.EntryItem
 import nl.nvict.pass.data.GroupItem
+import nl.nvict.pass.data.IconStore
 import nl.nvict.pass.data.Session
 import nl.nvict.pass.data.T
 import nl.nvict.pass.data.Vault
 import java.util.UUID
 
-/**
- * De 69 standaardpictogrammen van KeePass (zelfde nummers), als symbool. Dezelfde lijst staat in
- * `nvict_pass/core/icons.py`, zodat Windows en Android hetzelfde tonen.
- */
-val KEEPASS_ICONS = listOf(
-    "🔑", "🌐", "⚠️", "🗄️", "📂", "💬", "🧩", "📝", "🔌", "👤",
-    "📄", "📷", "📡", "🗝️", "⚡", "📠", "🌟", "💿", "🖥️", "✉️",
-    "⚙️", "📋", "📃", "📺", "🔋", "📬", "💾", "🗃️", "❓", "🔐",
-    "⌨️", "🖨️", "🗂️", "▶️", "🛠️", "💻", "🗜️", "🏦", "💽", "🕒",
-    "🔎", "🚩", "🧠", "🗑️", "🗒️", "⛔", "ℹ️", "📦", "📁", "📂",
-    "🗃️", "🔓", "🔒", "✅", "🖊️", "🖼️", "📖", "📜", "👤", "🔧",
-    "🏠", "⭐", "🐧", "✒️", "🍎", "📚", "💶", "🏅", "📱",
-)
+private val vectors = HashMap<Int, ImageVector>()
+
+/** Een ingebouwd pictogram (zie [ICONS]) als vector; één keer opgebouwd. */
+internal fun iconVector(index: Int): ImageVector = synchronized(vectors) {
+    val i = if (index in ICONS.indices) index else 0
+    vectors.getOrPut(i) {
+        ImageVector.Builder(name = ICONS[i].name, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
+            .addPath(pathData = addPathNodes(ICONS[i].path), fill = SolidColor(Color.Black))
+            .build()
+    }
+}
 
 /** Eigen pictogrammen uit de database, één keer omgezet; weg zodra de database dicht gaat. */
 private object IconImages {
@@ -73,7 +76,7 @@ private object IconImages {
     }
 }
 
-/** Pictogram van een item volgens de gekozen weergave: gekleurd rondje met letter of het pictogram uit KeePass. */
+/** Pictogram van een item volgens de gekozen weergave: gekleurd rondje met letter of een eenvoudig pictogram. */
 @Composable
 internal fun EntryIcon(item: EntryItem, size: Int = 42) {
     if (LocalAppearance.current.icons == "keepass") {
@@ -83,11 +86,11 @@ internal fun EntryIcon(item: EntryItem, size: Int = 42) {
     }
 }
 
-/** Pictogram van een groep in de KeePass-weergave; null = de gewone map tonen. */
+/** Pictogram van een groep in de pictogramweergave; null = de gewone map tonen. */
 @Composable
 internal fun groupIconOrNull(group: GroupItem, size: Int = 40): (@Composable () -> Unit)? {
     if (LocalAppearance.current.icons != "keepass") return null
-    if (group.customIcon == null && group.icon == 48) return null
+    if (group.customIcon == null && group.icon == IconStore.FOLDER) return null
     return { KeePassIcon(group.icon, group.customIcon, size) }
 }
 
@@ -102,12 +105,12 @@ internal fun KeePassIcon(icon: Int, custom: UUID?, size: Int) {
         if (image != null) {
             Image(image, null, Modifier.size((size * 0.72).dp), contentScale = ContentScale.Fit)
         } else {
-            Text(KEEPASS_ICONS.getOrElse(icon) { KEEPASS_ICONS[0] }, fontSize = (size * 0.5).sp)
+            Icon(iconVector(icon), null, Modifier.size((size * 0.6).dp), tint = MaterialTheme.colorScheme.primary)
         }
     }
 }
 
-/** Kiezen uit de standaardpictogrammen van KeePass. */
+/** Kiezen uit de ingebouwde pictogrammen (eerst de veelgebruikte). */
 @Composable
 internal fun IconPickerDialog(current: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
@@ -120,7 +123,7 @@ internal fun IconPickerDialog(current: Int, onPick: (Int) -> Unit, onDismiss: ()
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                itemsIndexed(KEEPASS_ICONS) { index, symbol ->
+                items(IconStore.pickerOrder) { index ->
                     val selected = index == current
                     Box(
                         Modifier.aspectRatio(1f).clip(RoundedCornerShape(12.dp))
@@ -130,7 +133,7 @@ internal fun IconPickerDialog(current: Int, onPick: (Int) -> Unit, onDismiss: ()
                             .padding(4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(symbol, fontSize = 24.sp)
+                        Icon(iconVector(index), null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }

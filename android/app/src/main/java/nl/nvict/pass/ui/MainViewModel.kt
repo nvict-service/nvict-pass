@@ -16,6 +16,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import nl.nvict.pass.data.CustomField
 import nl.nvict.pass.data.EntryItem
+import nl.nvict.pass.data.Expiry
+import nl.nvict.pass.data.HistoryVersion
+import nl.nvict.pass.data.Transfer
 import nl.nvict.pass.data.GroupItem
 import nl.nvict.pass.data.KeyChangedElsewhereException
 import nl.nvict.pass.data.Keyfile
@@ -45,6 +48,8 @@ sealed class Screen {
     data object Settings : Screen()
     data object ChangePassword : Screen()
     data object Trash : Screen()
+    data object Health : Screen()
+    data class History(val uuid: UUID) : Screen()
 }
 
 data class UiState(
@@ -68,12 +73,16 @@ data class UiState(
     val useBiometric: Boolean = false,
     /** Na een wachtwoordwijziging: aanbieden om een nieuw noodblad af te drukken. */
     val passwordChanged: Boolean = false,
+    /** Laatst gebruikt per item (alleen op dit toestel), voor sorteren. */
+    val usedAt: Map<String, Long> = emptyMap(),
+    /** Eerdere versies van het item in [Screen.History]. */
+    val history: List<HistoryVersion> = emptyList(),
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val context get() = getApplication<Application>()
     val prefs = Prefs(app)
-    private val _state = MutableStateFlow(UiState(recent = prefs.recent()))
+    private val _state = MutableStateFlow(UiState(recent = prefs.recent(), usedAt = prefs.usedAt()))
     val state: StateFlow<UiState> = _state
 
     private val vault: Vault? get() = Session.vault
@@ -124,7 +133,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun Screen.needsVault() = this is Screen.Entries || this is Screen.Detail || this is Screen.Edit ||
-        this is Screen.Settings || this is Screen.ChangePassword || this is Screen.Trash
+        this is Screen.Settings || this is Screen.ChangePassword || this is Screen.Trash || this is Screen.Health ||
+        this is Screen.History
 
     // ------------------------------------------------------------- navigatie
 
@@ -136,7 +146,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun showEntries() = update { copy(screen = Screen.Entries, error = "") }
 
-    fun showDetail(uuid: UUID) = update { copy(screen = Screen.Detail(uuid), error = "") }
+    fun showDetail(uuid: UUID) {
+        markUsed(uuid)
+        update { copy(screen = Screen.Detail(uuid), error = "") }
+    }
+
+    fun showHealth() = update { copy(screen = Screen.Health, error = "") }
+
+    fun showHistory(uuid: UUID) = update { copy(screen = Screen.History(uuid), history = vault?.history(uuid) ?: emptyList(), error = "") }
+
+    /** Gekopieerd of geopend: voor sorteren op "laatst gebruikt" (alleen op dit toestel). */
+    fun markUsed(uuid: UUID) {
+        prefs.markUsed(uuid.toString())
+        update { copy(usedAt = prefs.usedAt()) }
+    }
 
     fun showEdit(uuid: UUID?) = update { copy(screen = Screen.Edit(uuid), error = "") }
 
@@ -358,11 +381,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun entry(uuid: UUID): EntryItem? = vault?.get(uuid)
 
     fun save(uuid: UUID?, title: String, username: String, password: String, url: String,
-             notes: String, fields: List<CustomField>, group: UUID?, icon: Int? = null) {
+             notes: String, fields: List<CustomField>, group: UUID?, icon: Int? = null,
+             tags: List<String> = emptyList(), expiry: Expiry? = null) {
         val v = vault ?: return
         runBusy(T("Opslaan…", "Saving…")) {
-            val id = if (uuid == null) v.add(group, title, username, password, url, notes, fields, icon ?: 0)
-            else { v.update(uuid, title, username, password, url, notes, fields, group, icon); uuid }
+            val id = if (uuid == null) v.add(group, title, username, password, url, notes, fields, icon ?: 0, tags, expiry?.at)
+            else { v.update(uuid, title, username, password, url, notes, fields, group, icon, tags, expiry); uuid }
             withContext(Dispatchers.Main) {
                 refreshLists(v)
                 update { copy(screen = Screen.Detail(id), message = T("Opgeslagen.", "Saved.")) }
@@ -418,6 +442,111 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (_state.value.currentGroup == uuid) groupUp()
                     update { copy(message = T("Groep naar de prullenbak verplaatst.", "Group moved to the recycle bin.")) }
                 }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- vastzetten, kleur, geschiedenis
+
+    fun setEntryFavorite(uuid: UUID, favorite: Boolean) {
+        val v = vault ?: return
+        runBusy(T("Opslaan…", "Saving…")) {
+            v.setFavorite(uuid, favorite)
+            withContext(Dispatchers.Main) {
+                refreshLists(v)
+                update { copy(message = if (favorite) T("Bovenaan vastgezet.", "Pinned to the top.") else T("Losgemaakt.", "Unpinned.")) }
+            }
+        }
+    }
+
+    fun setGroupColor(uuid: UUID, color: String) {
+        val v = vault ?: return
+        runBusy(T("Opslaan…", "Saving…")) {
+            v.setGroupColor(uuid, color)
+            withContext(Dispatchers.Main) { refreshLists(v) }
+        }
+    }
+
+    fun restoreVersion(uuid: UUID, index: Int) {
+        val v = vault ?: return
+        runBusy(T("Terugzetten…", "Restoring…")) {
+            v.restoreVersion(uuid, index)
+            withContext(Dispatchers.Main) {
+                refreshLists(v)
+                update { copy(screen = Screen.Detail(uuid), message = T("Versie teruggezet.", "Version restored.")) }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- importeren, exporteren, back-up
+
+    fun importCsv(source: Uri) {
+        val v = vault ?: return
+        runBusy(T("Importeren…", "Importing…")) {
+            val bytes = context.contentResolver.openInputStream(source)?.use { it.readBytes() }
+                ?: throw StorageException(T("Het bestand kan niet worden geopend.", "The file cannot be opened."))
+            val text = try {
+                Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+            } catch (_: java.nio.charset.CharacterCodingException) {
+                String(bytes, charset("windows-1252"))
+            }
+            val parsed = try {
+                Transfer.parseCsv(text)
+            } catch (e: Transfer.ImportException) {
+                throw StorageException(e.message ?: "")
+            }
+            if (parsed.records.isEmpty()) {
+                throw StorageException(T("Er staan geen inloggegevens in dit bestand.", "There are no login details in this file."))
+            }
+            val day = java.time.LocalDate.now()
+            val group = T("Geïmporteerd uit ${parsed.source} ${"%02d-%02d-%d".format(day.dayOfMonth, day.monthValue, day.year)}",
+                "Imported from ${parsed.source} $day")
+            val (added, skipped) = v.importRecords(parsed.records, group)
+            withContext(Dispatchers.Main) {
+                refreshLists(v)
+                update {
+                    copy(screen = Screen.Entries, currentGroup = null, message = T(
+                        "$added items toegevoegd in '$group', $skipped overgeslagen (bestonden al). Verwijder het CSV-bestand: het is niet versleuteld.",
+                        "$added items added to '$group', $skipped skipped (already existed). Delete the CSV file: it is not encrypted."))
+                }
+            }
+        }
+    }
+
+    fun exportCsv(target: Uri) {
+        val v = vault ?: return
+        runBusy(T("Exporteren…", "Exporting…")) {
+            val data = v.exportCsv().toByteArray(Charsets.UTF_8)
+            context.contentResolver.openOutputStream(target, "wt")?.use { out ->
+                out.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
+                out.write(data)
+            } ?: throw StorageException(T("Kan het bestand niet schrijven.", "Cannot write the file."))
+            update { copy(message = T("Geëxporteerd. Verwijder het bestand zodra je het niet meer nodig hebt.",
+                "Exported. Delete the file as soon as you no longer need it.")) }
+        }
+    }
+
+    /** Map voor de automatische back-up kiezen (null = uit); maakt meteen een eerste back-up. */
+    fun setAutoBackupFolder(folder: Uri?) {
+        if (folder == null) {
+            prefs.autoBackupFolder = ""
+            prefs.autoBackupError = ""
+            update { copy(message = T("Automatische back-up staat uit.", "Automatic backup is off.")) }
+            return
+        }
+        try {
+            context.contentResolver.takePersistableUriPermission(folder,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        } catch (_: SecurityException) {
+        }
+        prefs.autoBackupFolder = folder.toString()
+        val v = vault ?: return
+        runBusy(T("Back-up maken…", "Making backup…")) {
+            v.backupNow()
+            val error = prefs.autoBackupError
+            update {
+                copy(message = if (error.isEmpty()) T("Back-up gemaakt. Voortaan na elke wijziging.", "Backup made. From now on after every change.")
+                else T("Back-up niet gelukt: ", "Backup failed: ") + error)
             }
         }
     }

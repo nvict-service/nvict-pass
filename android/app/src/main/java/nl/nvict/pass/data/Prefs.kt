@@ -49,6 +49,9 @@ class Prefs(context: Context) {
             textSize = prefs.getString("look_text", null) ?: "normal",
             details = prefs.getString("look_details", null) ?: "both",
             icons = prefs.getString("look_icons", null) ?: "letter",
+            sort = prefs.getString("look_sort", null) ?: "name",
+            favoritesTop = prefs.getBoolean("look_favorites_top", true),
+            readable = prefs.getBoolean("look_readable", true),
         )
         set(value) = prefs.edit()
             .putString("look_theme", value.theme)
@@ -57,6 +60,9 @@ class Prefs(context: Context) {
             .putString("look_text", value.textSize)
             .putString("look_details", value.details)
             .putString("look_icons", value.icons)
+            .putString("look_sort", value.sort)
+            .putBoolean("look_favorites_top", value.favoritesTop)
+            .putBoolean("look_readable", value.readable)
             .apply()
 
     /** Map (SAF-boom) voor de automatische back-up; leeg = uit. */

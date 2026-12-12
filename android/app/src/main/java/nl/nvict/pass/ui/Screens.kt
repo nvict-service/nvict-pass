@@ -107,6 +107,12 @@ import nl.nvict.pass.data.T
 import nl.nvict.pass.data.Vault
 import nl.nvict.pass.security.BiometricVault
 import java.util.UUID
+import nl.nvict.pass.data.Passphrase
+import nl.nvict.pass.data.Prefs
+import androidx.compose.material3.FilterChip
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
 
 internal const val KDBX_MIME = "application/octet-stream"
 
@@ -132,6 +138,8 @@ fun App(vm: MainViewModel, onCopy: (String, String) -> Int) {
                 Screen.Settings -> SettingsScreen(vm, state)
                 Screen.ChangePassword -> ChangePasswordScreen(vm, state)
                 Screen.Trash -> TrashScreen(vm, state)
+                Screen.Health -> HealthScreen(vm, state)
+                is Screen.History -> HistoryScreen(vm, state, screen.uuid)
             }
             if (state.busy) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -558,31 +566,59 @@ private fun CreateScreen(vm: MainViewModel, state: UiState) {
 
 @Composable
 internal fun GeneratorDialog(onClose: () -> Unit, onUse: ((String) -> Unit)?, onCopy: ((String) -> Unit)?) {
+    val context = LocalContext.current
+    val prefs = remember { Prefs(context) }
+    var phrase by rememberSaveable { mutableStateOf(false) }
     var length by remember { mutableIntStateOf(20) }
     var symbols by remember { mutableStateOf(true) }
     var digits by remember { mutableStateOf(true) }
     var upper by remember { mutableStateOf(true) }
+    var words by remember { mutableIntStateOf(prefs.passphraseWords) }
+    var separator by remember { mutableStateOf("-") }
+    var capitalize by remember { mutableStateOf(true) }
+    var number by remember { mutableStateOf(true) }
     var counter by remember { mutableIntStateOf(0) }
-    val value = remember(length, symbols, digits, upper, counter) {
-        Generator.generate(Generator.Options(length = length, upper = upper, digits = digits, symbols = symbols))
+    val value = remember(phrase, length, symbols, digits, upper, words, separator, capitalize, number, counter) {
+        if (phrase) Passphrase.generate(context, Passphrase.Options(words, separator, capitalize, number))
+        else Generator.generate(Generator.Options(length = length, upper = upper, digits = digits, symbols = symbols))
     }
+    val readable = LocalAppearance.current.readable
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(T("Wachtwoordgenerator", "Password generator")) },
         text = {
-            Column {
-                Text(value, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleMedium)
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !phrase, onClick = { phrase = false }, label = { Text(T("Wachtwoord", "Password")) })
+                    FilterChip(selected = phrase, onClick = { phrase = true }, label = { Text(T("Woordenzin", "Passphrase")) })
+                }
+                Text(if (readable) readablePassword(value) else AnnotatedString(value), fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.titleMedium)
                 StrengthMeter(value)
                 Spacer(Modifier.height(8.dp))
-                Text(T("Lengte: ", "Length: ") + length)
-                Slider(value = length.toFloat(), onValueChange = { length = it.toInt() }, valueRange = 8f..64f)
-                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(upper, { upper = it }); Text(T("Hoofdletters", "Upper case")) }
-                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(digits, { digits = it }); Text(T("Cijfers", "Digits")) }
-                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(symbols, { symbols = it }); Text(T("Tekens", "Symbols")) }
+                if (phrase) {
+                    Text(T("Aantal woorden: ", "Number of words: ") + words)
+                    Slider(value = words.toFloat(), onValueChange = { words = it.toInt(); prefs.passphraseWords = words },
+                        valueRange = Passphrase.MIN_WORDS.toFloat()..Passphrase.MAX_WORDS.toFloat(),
+                        steps = Passphrase.MAX_WORDS - Passphrase.MIN_WORDS - 1)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("-" to "-", "." to ".", "_" to "_", " " to T("spatie", "space")).forEach { (sep, label) ->
+                            FilterChip(selected = separator == sep, onClick = { separator = sep }, label = { Text(label) })
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(capitalize, { capitalize = it }); Text(T("Hoofdletters", "Capitals")) }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(number, { number = it }); Text(T("Getal aan het eind", "Number at the end")) }
+                } else {
+                    Text(T("Lengte: ", "Length: ") + length)
+                    Slider(value = length.toFloat(), onValueChange = { length = it.toInt() }, valueRange = 8f..64f)
+                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(upper, { upper = it }); Text(T("Hoofdletters", "Upper case")) }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(digits, { digits = it }); Text(T("Cijfers", "Digits")) }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(symbols, { symbols = it }); Text(T("Tekens", "Symbols")) }
+                }
                 TextButton(onClick = { counter++ }) {
                     Icon(Icons.Default.Autorenew, null)
                     Spacer(Modifier.width(6.dp))
-                    Text(T("Nieuw wachtwoord", "New password"))
+                    Text(T("Opnieuw", "Again"))
                 }
             }
         },
@@ -605,6 +641,20 @@ private fun SettingsScreen(vm: MainViewModel, state: UiState) {
     var days by remember { mutableIntStateOf(vm.prefs.biometricDays) }
     var autofillOn by remember { mutableStateOf(AutofillSetup.isEnabled(context)) }
     val favorite = state.recent.firstOrNull { it.uri == state.vaultUri }?.favorite == true
+    var backupFolder by remember { mutableStateOf(vm.prefs.autoBackupFolder) }
+    var confirmExport by remember { mutableStateOf(false) }
+    val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { picked ->
+        if (picked != null) {
+            vm.setAutoBackupFolder(picked)
+            backupFolder = picked.toString()
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
+        if (picked != null) vm.importCsv(picked)
+    }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { target ->
+        if (target != null) vm.exportCsv(target)
+    }
     LifecycleResumeEffect(Unit) {
         autofillOn = AutofillSetup.isEnabled(context)
         onPauseOrDispose { }
@@ -676,6 +726,32 @@ private fun SettingsScreen(vm: MainViewModel, state: UiState) {
             AppearanceSection()
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            SectionTitle(T("Automatische back-up", "Automatic backup"))
+            Text(T("Na elke wijziging een kopie van de database in een map naar keuze (bijvoorbeeld in de app van je NAS of cloud). " +
+                "Eén bestand per dag, de laatste 10 blijven staan. Openen met hetzelfde hoofdwachtwoord.",
+                "After every change a copy of the database in a folder of your choice (for example in your NAS or cloud app). " +
+                "One file per day, the last 10 are kept. Open with the same master password."),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            if (backupFolder.isNotEmpty()) {
+                val at = vm.prefs.autoBackupAt
+                val err = vm.prefs.autoBackupError
+                Text(
+                    if (err.isNotEmpty()) T("Laatste poging mislukt: ", "Last attempt failed: ") + err
+                    else if (at > 0) T("Laatste back-up: ", "Last backup: ") + formatDayTime(java.time.Instant.ofEpochMilli(at))
+                    else T("Aan", "On"),
+                    color = if (err.isNotEmpty()) MaterialTheme.colorScheme.error else NVictColors.Success,
+                )
+                Text(Uri.parse(backupFolder).lastPathSegment ?: backupFolder, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { folderLauncher.launch(null) }) {
+                    Text(if (backupFolder.isEmpty()) T("Map kiezen en aanzetten", "Choose folder and turn on") else T("Andere map", "Other folder"))
+                }
+                if (backupFolder.isNotEmpty()) TextButton(onClick = { vm.setAutoBackupFolder(null); backupFolder = "" }) { Text(T("Uitzetten", "Turn off")) }
+            }
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SectionTitle(T("Deze database", "This database"))
             Text(state.vaultName, fontWeight = FontWeight.SemiBold)
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()
@@ -687,6 +763,17 @@ private fun SettingsScreen(vm: MainViewModel, state: UiState) {
                 Icon(Icons.Default.Key, null)
                 Spacer(Modifier.width(8.dp))
                 Text(T("Hoofdwachtwoord wijzigen", "Change master password"))
+            }
+            OutlinedButton(onClick = { importLauncher.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "application/octet-stream")) },
+                modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.FileDownload, null)
+                Spacer(Modifier.width(8.dp))
+                Text(T("Importeren uit CSV (Chrome, Edge, Firefox, Bitwarden…)", "Import from CSV (Chrome, Edge, Firefox, Bitwarden…)"))
+            }
+            OutlinedButton(onClick = { confirmExport = true }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.FileUpload, null)
+                Spacer(Modifier.width(8.dp))
+                Text(T("Exporteren naar CSV", "Export to CSV"))
             }
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -702,7 +789,21 @@ private fun SettingsScreen(vm: MainViewModel, state: UiState) {
             }
         }
     }
+    if (confirmExport) {
+        AlertDialog(
+            onDismissRequest = { confirmExport = false },
+            title = { Text(T("Exporteren naar CSV", "Export to CSV")) },
+            text = { Text(T("Het CSV-bestand bevat al je wachtwoorden zonder versleuteling. Iedereen die het bestand kan openen, kan ze lezen. " +
+                "Bewaar het niet in een cloudmap en verwijder het zodra je het niet meer nodig hebt.",
+                "The CSV file contains all your passwords without encryption. Anyone who can open the file can read them. " +
+                "Do not keep it in a cloud folder and delete it as soon as you no longer need it.")) },
+            confirmButton = { TextButton(onClick = { confirmExport = false; exportLauncher.launch("${state.vaultName} export.csv") }) {
+                Text(T("Doorgaan", "Continue")) } },
+            dismissButton = { TextButton(onClick = { confirmExport = false }) { Text(T("Annuleren", "Cancel")) } },
+        )
+    }
 }
+
 
 private const val LEGAL_URL = "https://www.nvict.nl/software/NVict_Pass/"
 

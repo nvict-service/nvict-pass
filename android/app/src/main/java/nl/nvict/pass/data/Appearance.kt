@@ -15,8 +15,14 @@ data class Appearance(
     val textSize: String = "normal",
     /** Wat onder de titel in de lijst staat: username / website / both / none */
     val details: String = "both",
-    /** letter (gekleurd rondje) / keepass (pictogram uit de database) */
+    /** letter (gekleurd rondje) / keepass (eenvoudig pictogram, kiezen bij Bewerken) */
     val icons: String = "letter",
+    /** name / modified / used / created */
+    val sort: String = "name",
+    /** Vastgezette items bovenaan. */
+    val favoritesTop: Boolean = true,
+    /** Wachtwoord met gekleurde cijfers en tekens in een vaste letterbreedte. */
+    val readable: Boolean = true,
 ) {
     val fontScale: Float get() = when (textSize) {
         "small" -> 0.9f

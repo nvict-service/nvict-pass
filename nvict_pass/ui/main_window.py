@@ -112,6 +112,9 @@ class MainWindow(QMainWindow):
         vp.lockRequested.connect(self.lock)
         vp.generatorRequested.connect(lambda: dialogs.GeneratorDialog(self, clipboard=self.clipboard).exec())
         vp.menuAction.connect(self._menu)
+        vp.favoriteRequested.connect(self._pin_entry)
+        vp.historyRequested.connect(self._history)
+        vp.sortChanged.connect(self._sort_changed)
 
         self.autolock_timer = QTimer(self)
         self.autolock_timer.setSingleShot(True)
@@ -168,7 +171,8 @@ class MainWindow(QMainWindow):
 
     def _show_vault(self, select: str | None = None, group: str | None = None):
         self.vault_page.set_data(self.vault.name, self.current_path or "", self.settings.recent,
-                                 self.vault.groups(), self.vault.entries(), select, group, len(self.vault.trash()))
+                                 self.vault.groups(), self.vault.entries(), select, group, len(self.vault.trash()),
+                                 tags=self.vault.tags(), used=self.settings.used_at, sort=self.settings.sort)
         self.stack.setCurrentWidget(self.vault_page)
         self.setWindowTitle(f"NVict Pass — {self.vault.name}")
         self.vault_page.search.setFocus()
@@ -294,6 +298,7 @@ class MainWindow(QMainWindow):
 
     def _unlocked(self, vault: Vault, keyfile_path: str, use_hello: bool, enroll: bool):
         self.vault = vault
+        vault.auto_backup_dir = Path(self.settings.auto_backup_dir) if self.settings.auto_backup_dir else None
         self.current_path = str(vault.path)
         self.settings.remember(self.current_path, keyfile=keyfile_path or "", use_hello=use_hello)
         self._show_vault()
@@ -443,6 +448,10 @@ class MainWindow(QMainWindow):
         self._run(vault.refresh, on_done=done, on_error=failed)
 
     def _saved_message(self, outcome=None):
+        if self.vault is not None and self.vault.auto_backup_error:
+            self.statusBar().showMessage(T(f"Opgeslagen, maar de automatische back-up is niet gelukt: {self.vault.auto_backup_error}",
+                                           f"Saved, but the automatic backup failed: {self.vault.auto_backup_error}"), 10000)
+            return
         if outcome is not None and getattr(outcome, "merged", False):
             self.statusBar().showMessage(T("Opgeslagen. Wijzigingen van een ander apparaat zijn samengevoegd.",
                                            "Saved. Changes from another device were merged."), 6000)
@@ -455,7 +464,7 @@ class MainWindow(QMainWindow):
         if not self.vault:
             return
         dialog = dialogs.EntryDialog(self, clipboard=self.clipboard, groups=self.vault.groups(),
-                                     group=self.vault_page.current_group())
+                                     group=self.vault_page.current_group(), tags=self.vault.tags())
         if not dialog.exec():
             return
         v = dialog.values()
@@ -465,7 +474,7 @@ class MainWindow(QMainWindow):
             self._saved_message()
 
         self._run(self.vault.add, v["title"], v["username"], v["password"], v["url"], v["notes"], v["fields"], v["group"],
-                  v["icon"] or 0, on_done=done, busy_text=T("Opslaan…", "Saving…"))
+                  v["icon"] or 0, v["tags"], v["expires"], on_done=done, busy_text=T("Opslaan…", "Saving…"))
 
     def edit_entry(self, uid: str):
         if not self.vault or self._busy or not uid:
@@ -475,7 +484,7 @@ class MainWindow(QMainWindow):
         except VaultError as exc:
             self._show_error(exc)
             return
-        dialog = dialogs.EntryDialog(self, entry, clipboard=self.clipboard, groups=self.vault.groups())
+        dialog = dialogs.EntryDialog(self, entry, clipboard=self.clipboard, groups=self.vault.groups(), tags=self.vault.tags())
         if not dialog.exec():
             return
         v = dialog.values()
@@ -485,7 +494,7 @@ class MainWindow(QMainWindow):
             self._saved_message()
 
         self._run(self.vault.update, uid, v["title"], v["username"], v["password"], v["url"], v["notes"], v["fields"],
-                  v["group"], v["icon"], on_done=done, busy_text=T("Opslaan…", "Saving…"))
+                  v["group"], v["icon"], v["tags"], v["expires"], on_done=done, busy_text=T("Opslaan…", "Saving…"))
 
     def delete_entry(self, uid: str):
         if not self.vault or self._busy or not uid:
@@ -517,6 +526,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(T("Dit veld is leeg.", "This field is empty."), 3000)
             return
         seconds = self.clipboard.copy(value, secret=secret)
+        self.settings.mark_used(uid)
         if seconds and secret:
             self.statusBar().showMessage(T(f"{what} gekopieerd. Het klembord wordt over {seconds} seconden gewist.",
                                            f"{what} copied. The clipboard will be cleared in {seconds} seconds."), seconds * 1000)
@@ -530,7 +540,10 @@ class MainWindow(QMainWindow):
             return
         groups = self.vault.groups()
         group = next((g for g in groups if g.uuid == uid), None)
-        if action == "new":
+        if action.startswith("color:"):
+            self._run(self.vault.set_group_color, uid, action[len("color:"):],
+                      on_done=lambda _: (self._show_vault(), self._saved_message()), busy_text=T("Opslaan…", "Saving…"))
+        elif action == "new":
             parent_name = group.name if group and group.parent else T("Alles", "All")
             name, ok = QInputDialog.getText(self, T("Nieuwe groep", "New group"),
                                             T(f"Naam van de nieuwe groep in '{parent_name}':", f"Name of the new group in '{parent_name}':"))
@@ -642,6 +655,7 @@ class MainWindow(QMainWindow):
     def _open_url(self, uid: str):
         if not self.vault:
             return
+        self.settings.mark_used(uid)
         if not dialogs.open_url(self.vault.get(uid).url):
             self.statusBar().showMessage(T("Dit item heeft geen geldig webadres.", "This item has no valid web address."), 4000)
 
@@ -710,11 +724,111 @@ class MainWindow(QMainWindow):
     def _custom_icon(self, icon_id: str) -> bytes | None:
         return self.vault.custom_icon(icon_id) if self.vault else None
 
+    # ------------------------------------------------------------------ extra's
+
+    def _pin_entry(self, uid: str, favorite: bool):
+        if not self.vault or self._busy or not uid:
+            return
+        self._run(self.vault.set_favorite, uid, favorite, on_done=lambda _: self._show_vault(uid),
+                  busy_text=T("Opslaan…", "Saving…"))
+
+    def _sort_changed(self, sort: str):
+        self.settings.sort = sort
+        self.settings.save()
+
+    def _history(self, uid: str):
+        if not self.vault or self._busy or not uid:
+            return
+        entry = self.vault.get(uid)
+
+        def restore(index):
+            self._run(self.vault.restore_version, uid, index,
+                      on_done=lambda _: (self._show_vault(uid), self._saved_message()), busy_text=T("Opslaan…", "Saving…"))
+        dialogs.HistoryDialog(self, entry.title, self.vault.history(uid), restore).exec()
+
+    def _health(self):
+        if not self.vault:
+            return
+        from ..core import health
+        QApplication.setOverrideCursor(QCursor(Qt.CursorShape.BusyCursor))
+        try:
+            result = health.check(self.vault.entries())
+        finally:
+            QApplication.restoreOverrideCursor()
+        dialogs.HealthDialog(self, result, lambda uid: self.vault_page.select(uid)).exec()
+
+    def _import(self):
+        if not self.vault or self._busy:
+            return
+        from datetime import date
+
+        from ..core import transfer
+        path, _ = QFileDialog.getOpenFileName(self, T("Importeren uit CSV", "Import from CSV"), str(Path.home()),
+                                              T("CSV-bestanden (*.csv);;Alle bestanden (*)", "CSV files (*.csv);;All files (*)"))
+        if not path:
+            return
+        try:
+            raw = Path(path).read_bytes()
+            try:
+                text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text = raw.decode("cp1252")
+            parsed = transfer.parse_csv(text)
+        except (OSError, transfer.ImportError_) as exc:
+            QMessageBox.warning(self, T("Importeren", "Import"), str(exc))
+            return
+        if not parsed.records:
+            QMessageBox.information(self, T("Importeren", "Import"), T("Er staan geen inloggegevens in dit bestand.",
+                                                                       "There are no login details in this file."))
+            return
+        group = T(f"Geïmporteerd uit {parsed.source} {date.today():%d-%m-%Y}", f"Imported from {parsed.source} {date.today():%Y-%m-%d}")
+        answer = QMessageBox.question(self, T("Importeren", "Import"), T(
+            f"{len(parsed.records)} items gevonden ({parsed.source}).\n\nZe komen in de nieuwe groep '{group}'. "
+            "Items die precies zo al bestaan worden overgeslagen.\n\nVerwijder het CSV-bestand daarna: het is niet versleuteld.",
+            f"{len(parsed.records)} items found ({parsed.source}).\n\nThey go into the new group '{group}'. "
+            "Items that already exist exactly like this are skipped.\n\nDelete the CSV file afterwards: it is not encrypted."))
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        def done(result):
+            added, skipped = result
+            self._show_vault()
+            QMessageBox.information(self, T("Importeren", "Import"), T(
+                f"{added} items toegevoegd, {skipped} overgeslagen (bestonden al).",
+                f"{added} items added, {skipped} skipped (already existed)."))
+        self._run(self.vault.import_records, parsed.records, group, on_done=done, busy_text=T("Importeren…", "Importing…"))
+
+    def _export(self):
+        if not self.vault:
+            return
+        answer = QMessageBox.warning(
+            self, T("Exporteren naar CSV", "Export to CSV"),
+            T("Het CSV-bestand bevat al je wachtwoorden zonder versleuteling. Iedereen die het bestand kan openen, kan ze lezen.\n\n"
+              "Bewaar het niet in een cloudmap en verwijder het zodra je het niet meer nodig hebt. Doorgaan?",
+              "The CSV file contains all your passwords without encryption. Anyone who can open the file can read them.\n\n"
+              "Do not keep it in a cloud folder and delete it as soon as you no longer need it. Continue?"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, T("Exporteren naar CSV", "Export to CSV"),
+                                              str(Path.home() / f"{self.vault.name} export.csv"),
+                                              T("CSV-bestanden (*.csv)", "CSV files (*.csv)"))
+        if not path:
+            return
+        try:
+            Path(path).write_text(self.vault.export_csv(), encoding="utf-8-sig", newline="")
+        except OSError as exc:
+            QMessageBox.warning(self, T("Exporteren", "Export"), str(exc))
+            return
+        self.statusBar().showMessage(T("Geëxporteerd. Verwijder het bestand zodra je het niet meer nodig hebt.",
+                                       "Exported. Delete the file as soon as you no longer need it."), 8000)
+
     def _apply_look(self):
         """Thema, accentkleur, tekstgrootte en lijstweergave meteen toepassen (zonder herstarten)."""
         theme.apply(QApplication.instance(), self.settings.theme, self.settings.accent, self.settings.text_size)
         look.set_look(self.settings, self._custom_icon)
         if self.vault:
+            self.vault.auto_backup_dir = Path(self.settings.auto_backup_dir) if self.settings.auto_backup_dir else None
             self._show_vault(self.vault_page.selected_uuid(), self.vault_page.current_group())
 
     def _close_vault(self):
@@ -755,6 +869,12 @@ class MainWindow(QMainWindow):
             self._hello_settings()
         elif key == "trash":
             self._trash()
+        elif key == "health":
+            self._health()
+        elif key == "import":
+            self._import()
+        elif key == "export":
+            self._export()
         elif key == "favorite":
             recent = self.settings.find_recent(self.current_path)
             favorite = not (recent and recent.favorite)
