@@ -127,7 +127,7 @@ object Merge {
                 if (remoteGroup.modified() > existing.modified()) {
                     groupData[uuid] = existing.copy(
                         name = remoteGroup.name, notes = remoteGroup.notes,
-                        icon = remoteGroup.icon, times = remoteGroup.times, customData = remoteGroup.customData,
+                        icon = remoteGroup.icon, customIconUuid = remoteGroup.customIconUuid, times = remoteGroup.times, customData = remoteGroup.customData,
                     )
                 }
                 // Groep verplaatst (bv. naar de prullenbak): de laatste verplaatsing wint

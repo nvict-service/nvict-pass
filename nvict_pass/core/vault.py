@@ -14,6 +14,7 @@ Belangrijkste keuzes:
 from __future__ import annotations
 
 import base64
+from copy import deepcopy
 import hashlib
 import io
 import os
@@ -34,7 +35,8 @@ from pykeepass.kdbx_parsing.common import aes_kdf, compute_key_composite
 from pykeepass.kdbx_parsing.kdbx4 import kdf_uuids
 from pykeepass.pykeepass import BLANK_DATABASE_LOCATION, BLANK_DATABASE_PASSWORD
 
-from . import merge as mergemod
+from . import autobackup, merge as mergemod, transfer
+from . import icons as iconsmod
 from .paths import backups_dir
 
 ARGON2_MEMORY = 64 * 1024 * 1024
@@ -88,10 +90,18 @@ class EntryData:
     group_uuid: str = ""
     #: pad van de groep zonder de hoofdgroep, bv. "Werk / Klanten"; leeg = hoofdgroep
     group_path: str = ""
-    #: standaardpictogram van KeePass (0-68)
+    #: pictogram: plaats in icons.ICONS (0-68 = de nummers van KeePass, daarna de extra pictogrammen)
     icon: int = 0
     #: eigen pictogram uit de database (UUID zoals in het bestand); gaat voor ``icon``
     custom_icon: str = ""
+    favorite: bool = False
+    tags: list[str] = field(default_factory=list)
+    #: verloopdatum (None = verloopt niet)
+    expires: datetime | None = None
+    created: datetime | None = None
+    #: wanneer het huidige wachtwoord is ingesteld (uit de geschiedenis)
+    password_changed: datetime | None = None
+    history_count: int = 0
 
 
 @dataclass
@@ -114,6 +124,24 @@ class GroupData:
     group_count: int
     icon: int = 48
     custom_icon: str = ""
+    #: eigen kleur van de groep (#rrggbb) of ""
+    color: str = ""
+
+
+@dataclass
+class HistoryVersion:
+    """Een eerdere versie van een item; ``index`` 0 = de meest recente eerdere versie."""
+    index: int
+    modified: datetime | None
+    title: str
+    username: str
+    password: str
+    url: str
+    notes: str
+
+
+#: "niet wijzigen" voor update(expires=...)
+KEEP = object()
 
 
 @dataclass
@@ -233,6 +261,11 @@ def _safe_name(name: str) -> str:
 # ------------------------------------------------------------------ Vault
 
 class Vault:
+    #: map voor de automatische back-up (zie autobackup.py); None = uit
+    auto_backup_dir: Path | None = None
+    #: tijd en fout van de laatste automatische back-up (voor de instellingen)
+    auto_backup_error: str = ""
+
     def __init__(self, path: Path, kp: PyKeePass, composite: bytes, fingerprint: str):
         self.path = Path(path)
         self._kp = kp
@@ -338,8 +371,9 @@ class Vault:
                 parent=str(parent.uuid) if parent is not None else None,
                 entry_count=len(group.entries),
                 group_count=sum(1 for g in group.subgroups if g.uuid != bin_uuid),
-                icon=_icon_of(group._element, 48),
+                icon=iconsmod.resolve(_icon_of(group._element, 48), _custom_data(group._element, iconsmod.ICON_KEY) or ""),
                 custom_icon=self._custom_icon_id(group._element, ids),
+                color=_custom_data(group._element, GROUP_COLOR) or "",
             ))
         return result
 
@@ -404,7 +438,7 @@ class Vault:
         return uid if uid in (self._icon_ids() if ids is None else ids) else ""
 
     def _with_icon(self, data: EntryData, entry, ids: set[str] | None = None) -> EntryData:
-        data.icon = _icon_of(entry._element, 0)
+        data.icon = iconsmod.resolve(_icon_of(entry._element, 0), _custom_data(entry._element, iconsmod.ICON_KEY) or "")
         data.custom_icon = self._custom_icon_id(entry._element, ids)
         return data
 
@@ -417,12 +451,16 @@ class Vault:
     # --- items -------------------------------------------------------------
 
     def add(self, title: str, username: str, password: str, url: str, notes: str = "",
-            fields: list[CustomField] | None = None, group: str | None = None, icon: int = 0) -> str:
+            fields: list[CustomField] | None = None, group: str | None = None, icon: int = 0,
+            tags: list[str] | None = None, expires: datetime | None = None) -> str:
         entry = self._kp.add_entry(
             self._find_group(group), title or "", username or "", password or "", url=url or None,
             notes=notes or None, force_creation=True,
         )
-        entry.icon = str(icon if 0 <= icon <= 68 else 0)
+        _set_icon(entry._element, icon)
+        if tags:
+            entry.tags = _clean_tags(tags)
+        _set_expiry(entry, expires)
         for f in fields or []:
             if f.name and f.name not in _RESERVED:
                 entry.set_custom_property(f.name, f.value or "", protect=f.protected)
@@ -431,16 +469,21 @@ class Vault:
 
     def update(self, uid: str, title: str, username: str, password: str, url: str,
                notes: str | None = None, fields: list[CustomField] | None = None,
-               group: str | None = None, icon: int | None = None) -> None:
-        """``icon`` = nieuw standaardpictogram (vervangt ook een eigen pictogram); None = ongewijzigd."""
+               group: str | None = None, icon: int | None = None, tags: list[str] | None = None,
+               expires=KEEP) -> None:
+        """``icon`` = nieuw pictogram (plaats in icons.ICONS; vervangt ook een eigen pictogram); None = ongewijzigd.
+        ``tags`` None = ongewijzigd; ``expires`` KEEP = ongewijzigd, None = verloopt niet."""
         entry = self._find(uid)
         current = self._with_icon(_to_data(entry), entry)
-        icon_changed = icon is not None and 0 <= icon <= 68 and (icon != current.icon or bool(current.custom_icon))
+        icon_changed = icon is not None and 0 <= icon < len(iconsmod.ICONS) and (icon != current.icon or bool(current.custom_icon))
+        new_tags = current.tags if tags is None else _clean_tags(tags)
+        expires_changed = expires is not KEEP and _minute(expires) != _minute(current.expires)
         new_notes = current.notes if notes is None else notes
         new_fields = current.fields if fields is None else [f for f in fields if f.name and f.name not in _RESERVED]
         changed = (current.title, current.username, current.password, current.url, current.notes) != (
             title or "", username or "", password or "", url or "", new_notes or ""
-        ) or _field_key(current.fields) != _field_key(new_fields) or icon_changed
+        ) or _field_key(current.fields) != _field_key(new_fields) or icon_changed or new_tags != current.tags \
+            or expires_changed
         target = self._find_group(group) if group else None
         moved = target is not None and target.uuid != entry.group.uuid
         if not changed and not moved:
@@ -457,14 +500,128 @@ class Vault:
             for f in new_fields:
                 entry.set_custom_property(f.name, f.value or "", protect=f.protected)
             if icon_changed:
-                entry.icon = str(icon)
-                custom = entry._element.find("CustomIconUUID")
-                if custom is not None:
-                    entry._element.remove(custom)
+                _set_icon(entry._element, icon)
+            if new_tags != current.tags:
+                entry.tags = new_tags
+            if expires_changed:
+                _set_expiry(entry, expires)
             entry.touch(modify=True)
         if moved:
             _move(self._kp, entry._element, target._element)
         self.save()
+
+    def set_favorite(self, uid: str, favorite: bool) -> None:
+        """Vastzetten bovenaan de lijst; reist mee naar andere apparaten (zonder geschiedenis)."""
+        entry = self._find(uid)
+        if bool(_custom_data(entry._element, FAVORITE)) == favorite:
+            return
+        _set_custom_data(entry._element, FAVORITE, "1" if favorite else None)
+        entry.touch(modify=True)
+        self.save()
+
+    def tags(self) -> list[str]:
+        """Alle labels die in de database voorkomen (zonder de prullenbak), op naam."""
+        found: dict[str, str] = {}
+        for e in self.entries():
+            for tag in e.tags:
+                found.setdefault(tag.lower(), tag)
+        return sorted(found.values(), key=str.lower)
+
+    def history(self, uid: str) -> list[HistoryVersion]:
+        """Eerdere versies van een item, nieuwste eerst."""
+        entry = self._find(uid)
+        versions = sorted(entry.history, key=lambda h: _aware(h.mtime) or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+        return [HistoryVersion(i, _aware(h.mtime), h.title or "", h.username or "", h.password or "", h.url or "", h.notes or "")
+                for i, h in enumerate(versions)]
+
+    def restore_version(self, uid: str, index: int) -> None:
+        """Een eerdere versie terugzetten; de huidige versie gaat eerst naar de geschiedenis."""
+        entry = self._find(uid)
+        versions = sorted(entry.history, key=lambda h: _aware(h.mtime) or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+        if not 0 <= index < len(versions):
+            raise VaultError("Deze versie bestaat niet meer.")
+        old = deepcopy(versions[index]._element)
+        entry.save_history()
+        el = entry._element
+        for child in el.findall("String") + el.findall("Binary"):
+            el.remove(child)
+        anchor = next((i for i, child in enumerate(el) if child.tag in ("AutoType", "History")), len(el))
+        for offset, child in enumerate(old.findall("String") + old.findall("Binary")):
+            el.insert(anchor + offset, child)
+        for tag in ("IconID", "Tags"):
+            source, target = old.find(tag), el.find(tag)
+            if source is not None and target is not None:
+                target.text = source.text
+        custom_old, custom_new = old.find("CustomIconUUID"), el.find("CustomIconUUID")
+        if custom_new is not None:
+            el.remove(custom_new)
+        if custom_old is not None:
+            el.insert(list(el).index(el.find("IconID")) + 1 if el.find("IconID") is not None else 1, custom_old)
+        _set_custom_data(el, iconsmod.ICON_KEY, _custom_data(old, iconsmod.ICON_KEY))
+        entry.touch(modify=True)
+        self.save()
+
+    def set_group_color(self, uid: str, color: str) -> None:
+        group = self._find_group(uid)
+        _set_custom_data(group._element, GROUP_COLOR, color or None)
+        group.touch(modify=True)
+        self.save()
+
+    # --- importeren en exporteren ---------------------------------------------
+
+    def import_records(self, records: list[transfer.Record], group_name: str) -> tuple[int, int]:
+        """Records in een nieuwe groep zetten (met de mappen uit het bestand). Geeft (toegevoegd, overgeslagen):
+        een item dat precies zo al bestaat (titel, gebruikersnaam, wachtwoord, website) wordt overgeslagen."""
+        existing = {(e.title, e.username, e.password, e.url) for e in self.entries()}
+        top = self._kp.add_group(self._kp.root_group, group_name)
+        groups = {"": top}
+
+        def group_for(path: str):
+            parts = [p.strip() for p in (path or "").replace("\\", "/").split("/") if p.strip()]
+            key = ""
+            parent = top
+            for part in parts:
+                key = f"{key}/{part}"
+                if key not in groups:
+                    groups[key] = self._kp.add_group(parent, part)
+                parent = groups[key]
+            return parent
+
+        added = skipped = 0
+        for r in records:
+            fingerprint = (r.title, r.username, r.password, r.url)
+            if fingerprint in existing:
+                skipped += 1
+                continue
+            entry = self._kp.add_entry(group_for(r.group), r.title or "", r.username or "", r.password or "",
+                                       url=r.url or None, notes=r.notes or None, force_creation=True)
+            if r.favorite:
+                _set_custom_data(entry._element, FAVORITE, "1")
+            if r.tags:
+                entry.tags = _clean_tags(r.tags)
+            existing.add(fingerprint)
+            added += 1
+        if added:
+            self.save()
+        else:
+            top._element.getparent().remove(top._element)
+        return added, skipped
+
+    def export_csv(self) -> str:
+        """Alle items (zonder de prullenbak) als CSV met de kolommen van KeePassXC. Niet versleuteld!"""
+        root_name = self._kp.root_group.name or "Root"
+        rows = []
+        for group, path, _depth in self._walk():
+            group_path = root_name if not path else f"{root_name}/{path.replace(' / ', '/')}"
+            for e in group.entries:
+                created, modified = _aware(e.ctime), _aware(e.mtime)
+                rows.append([
+                    group_path, e.title or "", e.username or "", e.password or "", e.url or "", e.notes or "",
+                    e.otp or "", str(_icon_of(e._element, 0)),
+                    modified.strftime("%Y-%m-%dT%H:%M:%SZ") if modified else "",
+                    created.strftime("%Y-%m-%dT%H:%M:%SZ") if created else "",
+                ])
+        return transfer.export_csv(rows)
 
     def add_attachment(self, uid: str, filename: str, data: bytes) -> None:
         entry = self._find(uid)
@@ -690,6 +847,12 @@ class Vault:
                 pass  # een mislukte back-up mag opslaan niet tegenhouden
         _atomic_write(self.path, data)
         self._fingerprint = _digest(data)
+        if self.auto_backup_dir is not None:
+            try:
+                autobackup.write(Path(self.auto_backup_dir), self.path.stem, data)
+                self.auto_backup_error = ""
+            except OSError as exc:
+                self.auto_backup_error = str(exc)  # een mislukte back-up mag opslaan niet tegenhouden
 
     def change_master_key(self, new_composite: bytes) -> None:
         """Nieuw hoofdwachtwoord en/of sleutelbestand instellen."""
@@ -781,6 +944,72 @@ def _move(kp: PyKeePass, element, target_group_element) -> None:
         loc.text = kp._encode_time(datetime.now(timezone.utc))
 
 
+FAVORITE = "NVictPass.Favorite"
+GROUP_COLOR = "NVictPass.Color"
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+def _minute(value) -> datetime | None:
+    value = _aware(value)
+    return value.replace(second=0, microsecond=0) if value is not None else None
+
+
+def _custom_data(element, key: str) -> str | None:
+    data = element.find("CustomData")
+    if data is not None:
+        for item in data.findall("Item"):
+            if item.findtext("Key") == key:
+                return item.findtext("Value") or ""
+    return None
+
+
+def _clean_tags(tags: list[str]) -> list[str]:
+    seen: dict[str, str] = {}
+    for tag in tags:
+        tag = (tag or "").strip().replace(";", " ").replace(",", " ").strip()
+        if tag:
+            seen.setdefault(tag.lower(), tag)
+    return list(seen.values())
+
+
+def _set_icon(element, index: int) -> None:
+    """Pictogram opslaan: KeePass-nummer in IconID, een extra pictogram ook als naam in CustomData."""
+    icon_id, name = iconsmod.storage(index)
+    el = element.find("IconID")
+    if el is None:
+        el = etree.SubElement(element, "IconID")
+    el.text = str(icon_id)
+    custom = element.find("CustomIconUUID")
+    if custom is not None:
+        element.remove(custom)
+    _set_custom_data(element, iconsmod.ICON_KEY, name or None)
+
+
+def _set_expiry(entry, expires: datetime | None) -> None:
+    if expires is None:
+        entry.expires = False
+    else:
+        entry.expiry_time = _aware(expires)
+        entry.expires = True
+
+
+def _password_changed(entry) -> datetime | None:
+    """Wanneer het huidige wachtwoord is ingesteld: de oudste versie op rij met hetzelfde wachtwoord."""
+    current = entry.password or ""
+    versions = sorted(entry.history, key=lambda h: _aware(h.mtime) or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+    changed = _aware(entry.mtime)
+    for version in versions:
+        if (version.password or "") != current:
+            return changed
+        changed = _aware(version.mtime) or changed
+    return _aware(entry.ctime) or changed
+
+
 def _icon_of(element, default: int) -> int:
     try:
         value = int((element.findtext("IconID") or "").strip())
@@ -817,4 +1046,10 @@ def _to_data(entry, group_uuid: str = "", group_path: str = "") -> EntryData:
         attachments=attachments,
         group_uuid=group_uuid,
         group_path=group_path,
+        favorite=bool(_custom_data(entry._element, FAVORITE)),
+        tags=_clean_tags(entry.tags or []),
+        expires=_aware(entry.expiry_time) if entry.expires else None,
+        created=_aware(entry.ctime),
+        password_changed=_password_changed(entry),
+        history_count=len(entry.history),
     )

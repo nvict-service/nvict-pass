@@ -50,3 +50,31 @@ def generate(opts: GeneratorOptions | None = None) -> str:
     chars += [secrets.choice(alphabet) for _ in range(length - len(chars))]
     secrets.SystemRandom().shuffle(chars)
     return "".join(chars)
+
+
+# ------------------------------------------------------------------ woordenzin
+
+MIN_WORDS = 3
+MAX_WORDS = 10
+
+
+@dataclass
+class PassphraseOptions:
+    words: int = 4
+    separator: str = "-"
+    capitalize: bool = True
+    number: bool = True
+
+
+def passphrase(opts: PassphraseOptions | None = None) -> str:
+    """Woordenzin als 'Fiets-Molen-Zeeland-47': makkelijk te typen, 12 bits per woord (+ 6,6 voor het getal)."""
+    from .words_nl import WORDS
+
+    opts = opts or PassphraseOptions()
+    count = max(MIN_WORDS, min(MAX_WORDS, int(opts.words)))
+    chosen = [secrets.choice(WORDS) for _ in range(count)]
+    if opts.capitalize:
+        chosen = [w[:1].upper() + w[1:] for w in chosen]
+    if opts.number:
+        chosen.append(str(secrets.randbelow(90) + 10))
+    return (opts.separator or "").join(chosen)

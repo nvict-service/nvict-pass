@@ -239,6 +239,17 @@ def merge_into(local: PyKeePass, remote: PyKeePass) -> MergeResult:
                     l_val = l_group.find(tag)
                     if r_val is not None and l_val is not None:
                         l_val.text = r_val.text
+                # eigen kleur (CustomData) en eigen pictogram gaan mee met de nieuwste versie van de groep
+                for tag in ("CustomData", "CustomIconUUID"):
+                    l_val = l_group.find(tag)
+                    r_val = r_group.find(tag)
+                    if l_val is not None:
+                        l_group.remove(l_val)
+                    if r_val is not None:
+                        if tag == "CustomIconUUID":
+                            _copy_custom_icon(r_group, remote, local)
+                        anchor = next((i for i, child in enumerate(l_group) if child.tag in ("Entry", "Group")), len(l_group))
+                        l_group.insert(anchor, deepcopy(r_val))
                 l_times = l_group.find("Times")
                 r_times = r_group.find("Times")
                 if l_times is not None and r_times is not None:

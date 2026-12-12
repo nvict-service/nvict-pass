@@ -80,6 +80,35 @@ object Generator {
     }
 }
 
+/** Woordenzin als "Fiets-Molen-Zeeland-47": 4096 Nederlandse woorden (12 bits per woord), zoals op Windows. */
+object Passphrase {
+    const val MIN_WORDS = 3
+    const val MAX_WORDS = 10
+    private val random = SecureRandom()
+    @Volatile private var words: List<String>? = null
+
+    data class Options(
+        val words: Int = 4,
+        val separator: String = "-",
+        val capitalize: Boolean = true,
+        val number: Boolean = true,
+    )
+
+    private fun words(context: android.content.Context): List<String> = words ?: synchronized(this) {
+        words ?: context.assets.open("words_nl.txt").bufferedReader().use { it.readLines() }
+            .map { it.trim() }.filter { it.isNotEmpty() }.also { words = it }
+    }
+
+    fun generate(context: android.content.Context, options: Options = Options()): String {
+        val list = words(context)
+        val chosen = (1..options.words.coerceIn(MIN_WORDS, MAX_WORDS)).map { list[random.nextInt(list.size)] }
+            .map { if (options.capitalize) it.replaceFirstChar { c -> c.uppercaseChar() } else it }
+            .toMutableList()
+        if (options.number) chosen += (random.nextInt(90) + 10).toString()
+        return chosen.joinToString(options.separator)
+    }
+}
+
 /**
  * Eenvoudige sterkte-inschatting (0-4) op basis van lengte, tekensoorten en herhaling.
  * Bewust streng: herhalingen en reeksen tellen nauwelijks mee.

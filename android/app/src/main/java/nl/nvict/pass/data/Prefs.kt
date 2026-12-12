@@ -59,6 +59,42 @@ class Prefs(context: Context) {
             .putString("look_icons", value.icons)
             .apply()
 
+    /** Map (SAF-boom) voor de automatische back-up; leeg = uit. */
+    var autoBackupFolder: String
+        get() = prefs.getString("auto_backup_folder", "") ?: ""
+        set(value) = prefs.edit().putString("auto_backup_folder", value).apply()
+
+    var autoBackupAt: Long
+        get() = prefs.getLong("auto_backup_at", 0L)
+        set(value) = prefs.edit().putLong("auto_backup_at", value).apply()
+
+    var autoBackupError: String
+        get() = prefs.getString("auto_backup_error", "") ?: ""
+        set(value) = prefs.edit().putString("auto_backup_error", value).apply()
+
+    /** Laatst gekozen instellingen van de generator voor woordenzinnen. */
+    var passphraseWords: Int
+        get() = prefs.getInt("passphrase_words", 4)
+        set(value) = prefs.edit().putInt("passphrase_words", value).apply()
+
+    /** Laatst geopend/gekopieerd per item (alleen op dit toestel), voor sorteren op "laatst gebruikt". */
+    fun usedAt(): Map<String, Long> {
+        val raw = prefs.getString("used_at", null) ?: return emptyMap()
+        return try {
+            val o = JSONObject(raw)
+            o.keys().asSequence().associateWith { o.getLong(it) }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun markUsed(uuid: String) {
+        val map = usedAt().toMutableMap()
+        map[uuid] = System.currentTimeMillis()
+        val keep = map.entries.sortedByDescending { it.value }.take(500)
+        prefs.edit().putString("used_at", JSONObject().apply { keep.forEach { put(it.key, it.value) } }.toString()).apply()
+    }
+
     /** Recent geopende databases, meest recente eerst. */
     fun recent(): List<RecentDatabase> {
         val raw = prefs.getString("recent", null) ?: return emptyList()

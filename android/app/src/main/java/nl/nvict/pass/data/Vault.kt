@@ -43,6 +43,7 @@ import java.time.Instant
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import nl.nvict.pass.ui.ICONS
 
 class WrongKeyException : Exception()
 class NotADatabaseException : Exception()
@@ -67,11 +68,34 @@ data class EntryItem(
     val groupUuid: UUID? = null,
     /** Pad van de groep zonder de hoofdgroep, bv. "Werk / Klanten"; leeg = hoofdgroep. */
     val groupPath: String = "",
-    /** Standaardpictogram van KeePass (0-68). */
+    /** Pictogram: plaats in [nl.nvict.pass.ui.ICONS] (0-68 = de nummers van KeePass, daarna de extra pictogrammen). */
     val icon: Int = 0,
     /** Eigen pictogram uit de database (zie [Vault.customIcon]); voor dit item gaat het voor [icon]. */
     val customIcon: UUID? = null,
+    val favorite: Boolean = false,
+    val tags: List<String> = emptyList(),
+    /** Verloopdatum; null = verloopt niet. */
+    val expires: Instant? = null,
+    val created: Instant? = null,
+    val modified: Instant? = null,
+    /** Wanneer het huidige wachtwoord is ingesteld (uit de geschiedenis). */
+    val passwordChanged: Instant? = null,
+    val historyCount: Int = 0,
 )
+
+/** Een eerdere versie van een item; [index] 0 = de meest recente eerdere versie. */
+data class HistoryVersion(
+    val index: Int,
+    val modified: Instant?,
+    val title: String,
+    val username: String,
+    val password: String,
+    val url: String,
+    val notes: String,
+)
+
+/** Nieuwe verloopdatum voor [Vault.update]; [at] null = verloopt niet. */
+data class Expiry(val at: Instant?)
 
 /** Iets in de prullenbak: een item of een hele groep. */
 data class TrashItem(
@@ -92,6 +116,8 @@ data class GroupItem(
     val groupCount: Int,
     val icon: Int = 48,
     val customIcon: UUID? = null,
+    /** Eigen kleur van de groep (#rrggbb) of "". */
+    val color: String = "",
 )
 
 /** Wachtwoord en (optioneel) sleutelbestand: alles wat nodig is om te ontgrendelen. */
@@ -143,7 +169,9 @@ class Vault private constructor(
         walk { group, path, depth ->
             out.add(GroupItem(group.uuid, group.name, parentOf(group.uuid), path, depth,
                 group.entries.size, group.groups.count { it.uuid != recycleBin },
-                group.icon.ordinal, group.customIconUuid?.takeIf { it in db.content.meta.customIcons }))
+                IconStore.resolve(group.icon.ordinal, group.customData[IconStore.ICON_KEY]?.value),
+                group.customIconUuid?.takeIf { it in db.content.meta.customIcons },
+                group.customData[GROUP_COLOR]?.value ?: ""))
         }
         return out
     }
@@ -192,34 +220,45 @@ class Vault private constructor(
     fun customIcon(uuid: UUID): ByteArray? = db.content.meta.customIcons[uuid]?.data
 
     fun add(group: UUID?, title: String, username: String, password: String, url: String,
-            notes: String = "", fields: List<CustomField> = emptyList(), icon: Int = 0): UUID {
+            notes: String = "", fields: List<CustomField> = emptyList(), icon: Int = 0,
+            tags: List<String> = emptyList(), expires: Instant? = null): UUID {
         val target = group?.takeIf { findGroup(it) != null } ?: rootUuid
-        val entry = Entry(uuid = UUID.randomUUID(), icon = iconOf(icon),
-            fields = buildFields(title, username, password, url, notes, fields))
+        val now = Instant.now()
+        val entry = Entry(uuid = UUID.randomUUID(), fields = buildFields(title, username, password, url, notes, fields),
+            tags = cleanTags(tags), times = TimeData.create(now).copy(expiryTime = expires, expires = expires != null))
+            .withIcon(icon)
         db = db.modifyGroup(target) { copy(entries = entries + entry) }
         save()
         return entry.uuid
     }
 
-    /** [icon] = nieuw standaardpictogram (vervangt ook een eigen pictogram); null = ongewijzigd. */
+    /**
+     * [icon] = nieuw pictogram (plaats in ICONS; vervangt ook een eigen pictogram), [tags] nieuwe labels,
+     * [expiry] nieuwe verloopdatum; null = ongewijzigd.
+     */
     fun update(uuid: UUID, title: String, username: String, password: String, url: String,
-               notes: String, fields: List<CustomField>, group: UUID?, icon: Int? = null) {
+               notes: String, fields: List<CustomField>, group: UUID?, icon: Int? = null,
+               tags: List<String>? = null, expiry: Expiry? = null) {
         val current = get(uuid) ?: throw StorageException(T("Dit item bestaat niet meer.", "This item no longer exists."))
-        val iconChanged = icon != null && (icon != current.icon || current.customIcon != null)
+        val iconChanged = icon != null && icon in ICONS.indices && (icon != current.icon || current.customIcon != null)
+        val newTags = tags?.let(::cleanTags) ?: current.tags
+        val expiryChanged = expiry != null && expiry.at?.epochSecond?.div(60) != current.expires?.epochSecond?.div(60)
         val changed = current.title != title || current.username != username || current.password != password ||
-            current.url != url || current.notes != notes || current.fields != fields || iconChanged
+            current.url != url || current.notes != notes || current.fields != fields || iconChanged ||
+            newTags != current.tags || expiryChanged
         val moved = group != null && group != current.groupUuid && findGroup(group) != null
         if (!changed && !moved) return
         if (changed) {
             val now = Instant.now()
             db = db.modifyEntry(uuid) {
                 withHistory {
-                    copy(
+                    val base = (times ?: TimeData.create(now)).copy(lastModificationTime = now, lastAccessTime = now)
+                    val updated = copy(
                         fields = buildFields(title, username, password, url, notes, fields),
-                        icon = if (iconChanged) iconOf(icon!!) else this.icon,
-                        customIconUuid = if (iconChanged) null else customIconUuid,
-                        times = (times ?: TimeData.create(now)).copy(lastModificationTime = now, lastAccessTime = now),
+                        tags = newTags,
+                        times = if (expiryChanged) base.copy(expiryTime = expiry!!.at, expires = expiry.at != null) else base,
                     )
+                    if (iconChanged) updated.withIcon(icon!!) else updated
                 }
             }
         }
@@ -238,6 +277,128 @@ class Vault private constructor(
             db = db.moveEntry(uuid, bin)
         }
         save()
+    }
+
+    /** Vastzetten bovenaan de lijst; reist mee naar andere apparaten (zonder geschiedenis). */
+    fun setFavorite(uuid: UUID, favorite: Boolean) {
+        val entry = findEntry(uuid) ?: return
+        if ((entry.customData[FAVORITE] != null) == favorite) return
+        val now = Instant.now()
+        db = db.modifyEntry(uuid) {
+            copy(
+                customData = if (favorite) customData + (FAVORITE to CustomDataValue("1", now)) else customData - FAVORITE,
+                times = (times ?: TimeData.create(now)).copy(lastModificationTime = now),
+            )
+        }
+        save()
+    }
+
+    /** Alle labels in de database (zonder de prullenbak), op naam. */
+    fun tags(): List<String> {
+        val found = LinkedHashMap<String, String>()
+        entries().forEach { e -> e.tags.forEach { found.putIfAbsent(it.lowercase(Locale.ROOT), it) } }
+        return found.values.sortedBy { it.lowercase(Locale.ROOT) }
+    }
+
+    /** Eerdere versies van een item, nieuwste eerst. */
+    fun history(uuid: UUID): List<HistoryVersion> =
+        sortedHistory(findEntry(uuid) ?: return emptyList()).mapIndexed { i, h ->
+            HistoryVersion(i, h.times?.lastModificationTime, h.fields.title?.content ?: "", h.fields.userName?.content ?: "",
+                h.fields.password?.content ?: "", h.fields.url?.content ?: "", h.fields.notes?.content ?: "")
+        }
+
+    /** Een eerdere versie terugzetten; de huidige versie gaat eerst naar de geschiedenis. */
+    fun restoreVersion(uuid: UUID, index: Int) {
+        val entry = findEntry(uuid) ?: throw StorageException(T("Dit item bestaat niet meer.", "This item no longer exists."))
+        val old = sortedHistory(entry).getOrNull(index)
+            ?: throw StorageException(T("Deze versie bestaat niet meer.", "This version no longer exists."))
+        val now = Instant.now()
+        db = db.modifyEntry(uuid) {
+            withHistory {
+                val iconName = old.customData[IconStore.ICON_KEY]
+                copy(
+                    fields = old.fields,
+                    binaries = old.binaries,
+                    tags = old.tags,
+                    icon = old.icon,
+                    customIconUuid = old.customIconUuid,
+                    customData = if (iconName != null) customData + (IconStore.ICON_KEY to iconName) else customData - IconStore.ICON_KEY,
+                    times = (times ?: TimeData.create(now)).copy(lastModificationTime = now, lastAccessTime = now),
+                )
+            }
+        }
+        save()
+    }
+
+    fun setGroupColor(uuid: UUID, color: String) {
+        val now = Instant.now()
+        db = db.modifyGroup(uuid) {
+            copy(
+                customData = if (color.isEmpty()) customData - GROUP_COLOR else customData + (GROUP_COLOR to CustomDataValue(color, now)),
+                times = (times ?: TimeData.create(now)).copy(lastModificationTime = now),
+            )
+        }
+        save()
+    }
+
+    // ------------------------------------------------------------- importeren en exporteren
+
+    /**
+     * Records in een nieuwe groep zetten (met de mappen uit het bestand). Geeft (toegevoegd, overgeslagen): een item
+     * dat precies zo al bestaat (titel, gebruikersnaam, wachtwoord, website) wordt overgeslagen.
+     */
+    fun importRecords(records: List<Transfer.Record>, groupName: String): Pair<Int, Int> {
+        val existing = entries().map { listOf(it.title, it.username, it.password, it.url) }.toMutableSet()
+        val now = Instant.now()
+        // Opbouwen als boom en in één keer toevoegen
+        class Node(val group: Group) {
+            val children = LinkedHashMap<String, Node>()
+            val entries = mutableListOf<Entry>()
+            fun build(): Group = group.copy(groups = children.values.map { it.build() }, entries = entries)
+        }
+        val top = Node(Group(uuid = UUID.randomUUID(), name = groupName))
+        var added = 0
+        var skipped = 0
+        for (r in records) {
+            val key = listOf(r.title, r.username, r.password, r.url)
+            if (key in existing) { skipped++; continue }
+            var node = top
+            r.group.replace('\\', '/').split('/').map { it.trim() }.filter { it.isNotEmpty() }.forEach { part ->
+                node = node.children.getOrPut(part) { Node(Group(uuid = UUID.randomUUID(), name = part)) }
+            }
+            node.entries += Entry(
+                uuid = UUID.randomUUID(),
+                fields = buildFields(r.title, r.username, r.password, r.url, r.notes, emptyList()),
+                tags = cleanTags(r.tags),
+                customData = if (r.favorite) mapOf(FAVORITE to CustomDataValue("1", now)) else mapOf(),
+            )
+            existing += key
+            added++
+        }
+        if (added > 0) {
+            val built = top.build()
+            db = db.modifyGroup(rootUuid) { copy(groups = groups + built) }
+            save()
+        }
+        return added to skipped
+    }
+
+    /** Alle items (zonder de prullenbak) als CSV met de kolommen van KeePassXC. Niet versleuteld! */
+    fun exportCsv(): String {
+        val rootName = db.content.group.name.ifBlank { "Root" }
+        val rows = mutableListOf<List<String>>()
+        walk { group, path, _ ->
+            val groupPath = if (path.isEmpty()) rootName else "$rootName/${path.replace(" / ", "/")}"
+            group.entries.forEach { e ->
+                rows += listOf(
+                    groupPath, e.fields.title?.content ?: "", e.fields.userName?.content ?: "",
+                    e.fields.password?.content ?: "", e.fields.url?.content ?: "", e.fields.notes?.content ?: "",
+                    e.fields["otp"]?.content ?: "", e.icon.ordinal.toString(),
+                    e.times?.lastModificationTime?.let(::isoTime) ?: "", e.times?.creationTime?.let(::isoTime) ?: "",
+                )
+            }
+        }
+        return Transfer.exportCsv(rows)
     }
 
     /** Koppelt een Android-app aan een item (veld AndroidApp, zoals KeePassDX), zodat invullen het voortaan herkent. */
@@ -443,6 +604,8 @@ class Vault private constructor(
         Storage.write(context, uri, data)
         fingerprint = sha256(data)
         diskCredentials = db.credentials
+        // Automatische back-up naar de gekozen map; een mislukte back-up mag opslaan niet tegenhouden
+        AutoBackup.afterSave(context, name, data)
     }
 
     private fun decodeOther(bytes: ByteArray): KeePassDatabase = try {
@@ -474,13 +637,58 @@ class Vault private constructor(
             attachments = attachments,
             groupUuid = group,
             groupPath = path,
-            icon = icon.ordinal,
+            icon = IconStore.resolve(icon.ordinal, customData[IconStore.ICON_KEY]?.value),
             customIcon = customIconUuid?.takeIf { it in db.content.meta.customIcons },
+            favorite = customData[FAVORITE] != null,
+            tags = cleanTags(tags),
+            expires = times?.takeIf { it.expires }?.expiryTime,
+            created = times?.creationTime,
+            modified = times?.lastModificationTime,
+            passwordChanged = passwordChanged(this),
+            historyCount = history.size,
+        )
+    }
+
+    private fun sortedHistory(entry: Entry): List<Entry> =
+        entry.history.sortedByDescending { it.times?.lastModificationTime ?: Instant.EPOCH }
+
+    /** Wanneer het huidige wachtwoord is ingesteld: de oudste versie op rij met hetzelfde wachtwoord. */
+    private fun passwordChanged(entry: Entry): Instant? {
+        val current = entry.fields.password?.content ?: ""
+        var changed = entry.times?.lastModificationTime
+        for (version in sortedHistory(entry)) {
+            if ((version.fields.password?.content ?: "") != current) return changed
+            changed = version.times?.lastModificationTime ?: changed
+        }
+        return entry.times?.creationTime ?: changed
+    }
+
+    /** Pictogram opslaan: KeePass-nummer als icon, een extra pictogram ook als naam in CustomData. */
+    private fun Entry.withIcon(index: Int): Entry {
+        val (iconId, name) = IconStore.storage(index)
+        return copy(
+            icon = iconOf(iconId),
+            customIconUuid = null,
+            customData = if (name != null) customData + (IconStore.ICON_KEY to CustomDataValue(name, Instant.now()))
+            else customData - IconStore.ICON_KEY,
         )
     }
 
     companion object {
         const val APP_FIELD = "AndroidApp"
+        const val FAVORITE = "NVictPass.Favorite"
+        const val GROUP_COLOR = "NVictPass.Color"
+
+        fun cleanTags(tags: List<String>): List<String> {
+            val seen = LinkedHashMap<String, String>()
+            tags.forEach { raw ->
+                val tag = raw.replace(';', ' ').replace(',', ' ').trim()
+                if (tag.isNotEmpty()) seen.putIfAbsent(tag.lowercase(Locale.ROOT), tag)
+            }
+            return seen.values.toList()
+        }
+
+        private fun isoTime(t: Instant): String = t.toString().substringBefore('.').removeSuffix("Z") + "Z"
         /** Waar iets in de prullenbak vandaan kwam (naast PreviousParentGroup, dat alleen KDBX 4.1 bewaart). */
         const val PREVIOUS_PARENT = "NVictPass.PreviousParent"
         private fun iconOf(index: Int): PredefinedIcon =
