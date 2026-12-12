@@ -87,6 +87,7 @@ dependencies {
 
     // KeePass (KDBX) lezen en schrijven (MIT)
     implementation("app.keemobile:kotpass:0.13.0")
+    implementation("com.squareup.okio:okio:3.15.0")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
