@@ -49,6 +49,9 @@ jobs:
           Stop-Process -Id $p.Id -Force
           Write-Host "exe start OK"
 
+      - name: Browserkoppeling starten (rooktest)
+        run: python tests/smoke_browser_host.py dist/NVict_Pass/NVict_Pass_Browser.exe
+
       - name: Testbuild als artifact
         uses: actions/upload-artifact@v5
         with:

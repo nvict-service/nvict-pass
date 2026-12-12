@@ -274,15 +274,32 @@ def merge_into(local: PyKeePass, remote: PyKeePass) -> MergeResult:
             result.added += 1
             continue
         l_time = _time(local, l_entry)
+        l_moved = _time(local, l_entry, "LocationChanged")
         if r_time > l_time:
             new = _import_element(r_entry, remote, local)
             _add_to_history(new, l_entry)
             l_entry.getparent().replace(l_entry, new)
             result.updated += 1
+            l_entry = new
         elif l_time > r_time:
             # Hier is de nieuwste versie: de andere bewaren in de geschiedenis
             _add_to_history(l_entry, _import_element(r_entry, remote, local))
             result.local_has_more = True
+
+        # Naar een andere groep verplaatst: de laatste verplaatsing wint (LocationChanged, zoals KeePass)
+        r_parent = _pick_group(_uuid(r_entry.getparent()), local_groups, root_alias, local_root)
+        l_parent = l_entry.getparent()
+        if r_parent is not l_parent:
+            if _time(remote, r_entry, "LocationChanged") > l_moved:
+                l_parent.remove(l_entry)
+                _insert_entry(r_parent, l_entry)
+                times = l_entry.find("Times/LocationChanged")
+                r_times = r_entry.find("Times/LocationChanged")
+                if times is not None and r_times is not None:
+                    times.text = local._encode_time(remote._decode_time(r_times.text))
+                result.updated += 1
+            else:
+                result.local_has_more = True
 
     # 3. Verwijderingen toepassen
     for uid, l_entry in local_entries.items():

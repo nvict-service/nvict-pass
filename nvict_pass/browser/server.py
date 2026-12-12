@@ -1,0 +1,335 @@
+# -*- coding: utf-8 -*-
+"""De kant van de browserkoppeling in het NVict Pass-venster.
+
+NVict_Pass_Browser.exe (gestart door de browser) stuurt elk ontsleuteld verzoek via een lokale
+verbinding (named pipe, alleen voor deze Windows-gebruiker) hierheen. Een browser moet eerst
+gekoppeld zijn ("associate"); dat vraagt altijd een bevestiging in NVict Pass. Daarna gaan alleen
+de inloggegevens mee die bij de website horen.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import struct
+import uuid as uuidlib
+from urllib.parse import urlsplit
+
+from PySide6.QtCore import QObject
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+
+from ..core import generator
+from . import protocol
+from .protocol import BackendError
+
+
+def database_hash(root_uuid: str) -> str:
+    """Zoals KeePassXC: SHA-256 van de UUID van de hoofdgroep."""
+    return hashlib.sha256(uuidlib.UUID(root_uuid).bytes).hexdigest()
+
+
+def host_of(url: str) -> str:
+    if not url:
+        return ""
+    full = url if "://" in url else "https://" + url
+    try:
+        host = (urlsplit(full).hostname or "").lower()
+    except ValueError:
+        return ""
+    return host[4:] if host.startswith("www.") else host
+
+
+def same_site(entry_host: str, site: str) -> bool:
+    """Zelfde site: gelijk, of de een is een subdomein van de ander (login.bank.nl en bank.nl)."""
+    if not entry_host or not site:
+        return False
+    return entry_host == site or site.endswith("." + entry_host) or entry_host.endswith("." + site)
+
+
+class _Connection:
+    def __init__(self, socket: QLocalSocket):
+        self.socket = socket
+        self.buffer = b""
+
+
+class BrowserServer(QObject):
+    """Luistert naar NVict_Pass_Browser.exe en geeft verzoeken aan `handler(action, data, client_key,
+    trigger_unlock, reply)`; `reply` wordt aangeroepen met ("ok", dict) of ("error", code, tekst)."""
+
+    def __init__(self, handler, parent=None):
+        super().__init__(parent)
+        self._handler = handler
+        self._server = QLocalServer(self)
+        self._server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+        self._server.newConnection.connect(self._accept)
+        self._connections: list[_Connection] = []
+
+    def start(self) -> bool:
+        if self._server.isListening():
+            return True
+        name = protocol.pipe_name()
+        QLocalServer.removeServer(name)
+        return self._server.listen(name)
+
+    def stop(self) -> None:
+        self._server.close()
+        for c in list(self._connections):
+            c.socket.abort()
+        self._connections.clear()
+
+    @property
+    def listening(self) -> bool:
+        return self._server.isListening()
+
+    def _accept(self):
+        while self._server.hasPendingConnections():
+            socket = self._server.nextPendingConnection()
+            conn = _Connection(socket)
+            self._connections.append(conn)
+            socket.readyRead.connect(lambda c=conn: self._read(c))
+            socket.disconnected.connect(lambda c=conn: self._drop(c))
+
+    def _drop(self, conn: _Connection):
+        if conn in self._connections:
+            self._connections.remove(conn)
+        conn.socket.deleteLater()
+
+    def _read(self, conn: _Connection):
+        conn.buffer += bytes(conn.socket.readAll())
+        while len(conn.buffer) >= 4:
+            (length,) = struct.unpack("<I", conn.buffer[:4])
+            if len(conn.buffer) < 4 + length:
+                return
+            body, conn.buffer = conn.buffer[4:4 + length], conn.buffer[4 + length:]
+            try:
+                request = json.loads(body.decode("utf-8"))
+            except ValueError:
+                self._send(conn, {"ok": False, "code": protocol.ERR_EMPTY_MESSAGE, "error": "Bad request"})
+                continue
+            self._dispatch(conn, request)
+
+    def _dispatch(self, conn: _Connection, request: dict):
+        answered = []
+
+        def reply(kind, *args):
+            if answered:
+                return
+            answered.append(True)
+            if kind == "ok":
+                self._send(conn, {"ok": True, "data": args[0]})
+            else:
+                self._send(conn, {"ok": False, "code": args[0], "error": args[1]})
+
+        try:
+            self._handler(str(request.get("action", "")), request.get("data") or {}, str(request.get("client_key", "")),
+                          bool(request.get("trigger_unlock")), reply)
+        except BackendError as exc:
+            reply("error", exc.code, str(exc))
+        except Exception as exc:  # het venster mag hier nooit door vastlopen
+            reply("error", protocol.ERR_UNKNOWN, str(exc))
+
+    def _send(self, conn: _Connection, payload: dict):
+        if conn not in self._connections:
+            return
+        data = json.dumps(payload).encode("utf-8")
+        conn.socket.write(struct.pack("<I", len(data)) + data)
+        conn.socket.flush()
+
+
+class BrowserBridge(QObject):
+    """Wat de extensie mag vragen, met de open database van het venster."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.server = BrowserServer(self.handle, self)
+
+    # --- hulp ----------------------------------------------------------------
+
+    def _vault(self, trigger_unlock: bool = False):
+        vault = self.window.vault
+        if vault is None or vault.locked:
+            if trigger_unlock:
+                self.window.bring_to_front()
+            raise BackendError(protocol.ERR_DATABASE_NOT_OPENED, "Database not opened")
+        return vault
+
+    def _hash(self, vault) -> str:
+        return database_hash(vault.root_uuid)
+
+    def _keys(self, vault) -> dict:
+        return dict(self.window.settings.browser_keys.get(self._hash(vault), {}))
+
+    def _check_keys(self, vault, data: dict) -> None:
+        """Minstens één van de meegestuurde koppelingen moet bij deze database horen."""
+        known = self._keys(vault)
+        pairs = data.get("keys") or [{"id": data.get("id"), "key": data.get("key")}]
+        for pair in pairs:
+            if isinstance(pair, dict) and pair.get("id") in known and known[pair["id"]] == pair.get("key"):
+                return
+        raise BackendError(protocol.ERR_ASSOCIATION_FAILED, "Association failed")
+
+    # --- verzoeken -----------------------------------------------------------
+
+    def handle(self, action, data, client_key, trigger_unlock, reply):
+        if action == "get-databasehash":
+            vault = self._vault(trigger_unlock)
+            reply("ok", {"hash": self._hash(vault)})
+        elif action == "associate":
+            self._associate(data, client_key, reply)
+        elif action == "test-associate":
+            vault = self._vault(trigger_unlock)
+            self._check_keys(vault, data)
+            reply("ok", {"hash": self._hash(vault), "id": data.get("id")})
+        elif action == "get-logins":
+            vault = self._vault(trigger_unlock)
+            self._check_keys(vault, data)
+            reply("ok", self._logins(vault, data))
+        elif action == "set-login":
+            vault = self._vault(trigger_unlock)
+            self._check_keys(vault, {"keys": data.get("keys"), "id": data.get("id"),
+                                     "key": self._keys(vault).get(data.get("id"))})
+            self._set_login(vault, data, reply)
+        elif action == "generate-password":
+            reply("ok", {"password": generator.generate()})
+        elif action == "get-database-groups":
+            vault = self._vault(trigger_unlock)
+            reply("ok", {"groups": {"groups": [self._group_tree(vault)]}, "defaultGroup": "",
+                         "defaultGroupAlwaysAllow": False})
+        elif action == "create-new-group":
+            vault = self._vault(trigger_unlock)
+            self._create_group(vault, str(data.get("groupName") or ""), reply)
+        elif action == "lock-database":
+            self.window.lock()
+            raise BackendError(protocol.ERR_DATABASE_NOT_OPENED, "Database not opened")
+        elif action == "get-totp":
+            reply("ok", {"totp": ""})
+        else:
+            raise BackendError(protocol.ERR_INCORRECT_ACTION, "Action not supported by NVict Pass")
+
+    def _associate(self, data, client_key, reply):
+        vault = self._vault(trigger_unlock=True)
+        if not data.get("key") or data.get("key") != client_key or not data.get("idKey"):
+            raise BackendError(protocol.ERR_ASSOCIATION_FAILED, "Association failed")
+        name = self.window.ask_browser_association(vault.name)
+        if not name:
+            raise BackendError(protocol.ERR_ACTION_DENIED, "Action cancelled or denied")
+        settings = self.window.settings
+        keys = dict(settings.browser_keys.get(self._hash(vault), {}))
+        base, n = name, 2
+        while name in keys:  # zelfde naam al in gebruik door een andere browser
+            name = f"{base} {n}"
+            n += 1
+        keys[name] = data["idKey"]
+        settings.browser_keys = {**settings.browser_keys, self._hash(vault): keys}
+        settings.save()
+        reply("ok", {"hash": self._hash(vault), "id": name})
+
+    def _logins(self, vault, data) -> dict:
+        site = host_of(str(data.get("url") or ""))
+        if not site:
+            raise BackendError(protocol.ERR_NO_URL, "No URL provided")
+        found = []
+        for e in vault.entries():
+            urls = [e.url] + [f.value for f in e.fields if f.name.upper().startswith(("URL", "KP2A_URL"))]
+            if any(same_site(host_of(u), site) for u in urls if u and not u.startswith("androidapp://")):
+                found.append({
+                    "login": e.username, "name": e.title, "password": e.password, "uuid": _hex_uuid(e.uuid),
+                    "group": e.group_path or vault.name, "totp": "", "expired": "false", "skipAutoSubmit": "false",
+                    "stringFields": [],
+                })
+        if not found:
+            raise BackendError(protocol.ERR_NO_LOGINS, "No logins found")
+        return {"count": str(len(found)), "entries": found, "hash": self._hash(vault)}
+
+    def _set_login(self, vault, data, reply):
+        login = str(data.get("login") or "")
+        password = str(data.get("password") or "")
+        url = str(data.get("submitUrl") or data.get("url") or "")
+        site = host_of(url)
+        existing = str(data.get("uuid") or "")
+        group = _dashed_uuid(str(data.get("groupUuid") or "")) or None
+        if group and not any(g.uuid == group for g in vault.groups()):
+            group = None
+
+        def done(_result):
+            self.window.after_browser_save()
+            reply("ok", {"count": None, "entries": None, "error": "success", "hash": self._hash(vault)})
+
+        def failed(exc):
+            reply("error", protocol.ERR_UNKNOWN, str(exc))
+
+        if existing:
+            uid = _dashed_uuid(existing)
+            try:
+                entry = vault.get(uid)
+            except Exception:
+                raise BackendError(protocol.ERR_NO_VALID_UUID, "No valid UUID provided")
+            self.window.run_for_browser(vault.update, uid, entry.title, login or entry.username, password, entry.url,
+                                        entry.notes, entry.fields, None, on_done=done, on_error=failed)
+        else:
+            title = site.split(".")[-2].capitalize() if site.count(".") >= 1 else (site or "Website")
+            full_url = url if "://" in url else (f"https://{site}" if site else "")
+            # Alleen het adres zonder pad en parameters bewaren
+            if full_url:
+                parts = urlsplit(full_url)
+                full_url = f"{parts.scheme}://{parts.netloc}"
+            self.window.run_for_browser(vault.add, title, login, password, full_url, "", [], group,
+                                        on_done=done, on_error=failed)
+
+    def _group_tree(self, vault) -> dict:
+        groups = vault.groups()
+        children: dict[str | None, list] = {}
+        for g in groups:
+            children.setdefault(g.parent, []).append(g)
+
+        def node(g):
+            return {"name": g.name or vault.name, "uuid": _hex_uuid(g.uuid),
+                    "children": [node(c) for c in children.get(g.uuid, [])]}
+
+        root = next(g for g in groups if g.parent is None)
+        return node(root)
+
+    def _create_group(self, vault, path: str, reply):
+        names = [p.strip() for p in path.replace("\\", "/").split("/") if p.strip()]
+        if not names:
+            raise BackendError(protocol.ERR_CANNOT_CREATE_GROUP, "Cannot create new group")
+        groups = vault.groups()
+        parent = next(g.uuid for g in groups if g.parent is None)
+        todo = list(names)
+        while todo:
+            match = next((g for g in groups if g.parent == parent and g.name == todo[0]), None)
+            if match is None:
+                break
+            parent = match.uuid
+            todo.pop(0)
+        if not todo:
+            reply("ok", {"name": names[-1], "uuid": _hex_uuid(parent)})
+            return
+
+        def make():
+            current = parent
+            for name in todo:
+                current = vault.add_group(current, name)
+            return current
+
+        def done(uid):
+            self.window.after_browser_save()
+            reply("ok", {"name": names[-1], "uuid": _hex_uuid(uid)})
+
+        self.window.run_for_browser(make, on_done=done,
+                                    on_error=lambda exc: reply("error", protocol.ERR_CANNOT_CREATE_GROUP, str(exc)))
+
+
+def _hex_uuid(value: str) -> str:
+    """KeePassXC geeft UUID's als 32 hex-tekens zonder streepjes."""
+    return value.replace("-", "").lower()
+
+
+def _dashed_uuid(value: str) -> str:
+    value = (value or "").strip().replace("-", "")
+    if len(value) != 32:
+        return ""
+    try:
+        return str(uuidlib.UUID(hex=value))
+    except ValueError:
+        return ""

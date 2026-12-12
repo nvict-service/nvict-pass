@@ -58,6 +58,8 @@ def status(db_path: str | Path, max_days: int) -> str:
     record = _read_record(db_path)
     if record is None:
         return "none"
+    if max_days <= 0:  # "nooit": het hoofdwachtwoord wordt niet meer gevraagd
+        return "valid"
     age_days = (time.time() - float(record.get("created", 0))) / 86400
     return "expired" if age_days > max_days else "valid"
 

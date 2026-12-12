@@ -16,6 +16,7 @@ class RecentDatabase:
     path: str
     keyfile: str = ""          # pad naar het sleutelbestand (nooit de inhoud)
     use_hello: bool = False
+    favorite: bool = False     # vast op het beginscherm en in "Andere database"
 
 
 @dataclass
@@ -24,7 +25,12 @@ class Settings:
     theme: str = "system"        # system / light / dark
     autolock_minutes: int = 5    # 0 = nooit
     clipboard_seconds: int = 30
-    hello_days: int = 7
+    hello_days: int = 7          # 0 = nooit meer om het hoofdwachtwoord vragen
+    hello_days_last: int = 7     # om terug te zetten als "nooit" weer uit gaat
+    browser_integration: bool = False  # koppeling met de browserextensie KeePassXC-Browser
+    #: gekoppelde browsers per database: {databasehash: {naam: publieke id-sleutel}} (geen geheimen)
+    browser_keys: dict = field(default_factory=dict)
+    current_group: str = ""      # laatst geopende groep (per sessie, niet per database)
     lock_on_minimize: bool = False
     check_updates: bool = True
     recent: list[RecentDatabase] = field(default_factory=list)
@@ -73,11 +79,18 @@ class Settings:
             item.keyfile = keyfile
         if use_hello is not None:
             item.use_hello = use_hello
-        self.recent = [r for r in self.recent if r is not item]
-        self.recent.insert(0, item)
-        del self.recent[MAX_RECENT:]
+        others = [r for r in self.recent if r is not item]
+        # Favorieten vallen nooit uit de lijst; van de rest blijven er MAX_RECENT staan
+        keep = {id(r) for r in [r for r in others if r.favorite] + [r for r in others if not r.favorite][:MAX_RECENT]}
+        self.recent = [item] + [r for r in others if id(r) in keep]
         self.save()
         return item
+
+    def set_favorite(self, path: str, favorite: bool) -> None:
+        item = self.find_recent(path)
+        if item:
+            item.favorite = favorite
+            self.save()
 
     def forget(self, path: str) -> None:
         item = self.find_recent(path)

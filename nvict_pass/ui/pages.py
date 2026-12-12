@@ -4,14 +4,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QSortFilterProxyModel, Qt, Signal
-from PySide6.QtGui import QAction, QKeySequence, QPixmap, QShortcut, QStandardItem, QStandardItemModel
+from PySide6.QtCore import QSize, QSortFilterProxyModel, Qt, QUrl, Signal
+from PySide6.QtGui import (
+    QColor, QFont, QKeySequence, QPainter, QPixmap, QShortcut, QStandardItem, QStandardItemModel,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMenu, QPushButton, QTableView, QToolButton, QVBoxLayout, QWidget,
+    QListWidgetItem, QMenu, QPushButton, QScrollArea, QSplitter, QTableView, QToolButton, QTreeWidget,
+    QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ..core.vault import EntryData
+from ..core.vault import EntryData, GroupData
+from . import theme
 from .i18n import T
 from .resources import resource_path
 from .widgets import PasswordEdit, card, label, primary
@@ -33,6 +37,7 @@ class StartPage(QWidget):
     openRequested = Signal()
     recentChosen = Signal(str)
     recentForget = Signal(str)
+    recentFavorite = Signal(str, bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -78,16 +83,21 @@ class StartPage(QWidget):
 
     def set_recent(self, recent) -> None:
         self.recent.clear()
-        for item in recent:
+        ordered = [r for r in recent if r.favorite] + [r for r in recent if not r.favorite]
+        for item in ordered:
             path = Path(item.path)
-            exists = path.exists()
-            text = f"{path.stem}\n{path.parent}"
-            if not exists:
+            star = "★  " if item.favorite else ""
+            text = f"{star}{path.stem}\n{path.parent}"
+            if not path.exists():
                 text += T("   (niet gevonden)", "   (not found)")
             entry = QListWidgetItem(text)
             entry.setData(Qt.ItemDataRole.UserRole, item.path)
+            entry.setData(Qt.ItemDataRole.UserRole + 1, bool(item.favorite))
             entry.setToolTip(item.path)
             self.recent.addItem(entry)
+        has_fav = any(r.favorite for r in recent)
+        self.recent_title.setText(T("Favorieten en recent geopend", "Favourites and recently opened") if has_fav
+                                  else T("Recent geopend", "Recently opened"))
         self.recent_title.setVisible(bool(recent))
         self.recent.setVisible(bool(recent))
 
@@ -95,10 +105,17 @@ class StartPage(QWidget):
         item = self.recent.itemAt(pos)
         if not item:
             return
+        path = item.data(Qt.ItemDataRole.UserRole)
+        favorite = bool(item.data(Qt.ItemDataRole.UserRole + 1))
         menu = QMenu(self)
+        fav = menu.addAction(T("Geen favoriet meer", "Remove from favourites") if favorite
+                             else T("★ Favoriet maken", "★ Make favourite"))
         forget = menu.addAction(T("Uit deze lijst verwijderen", "Remove from this list"))
-        if menu.exec(self.recent.mapToGlobal(pos)) == forget:
-            self.recentForget.emit(item.data(Qt.ItemDataRole.UserRole))
+        chosen = menu.exec(self.recent.mapToGlobal(pos))
+        if chosen == forget:
+            self.recentForget.emit(path)
+        elif chosen == fav:
+            self.recentFavorite.emit(path, not favorite)
 
 
 # ------------------------------------------------------------------ ontgrendelen
@@ -234,50 +251,241 @@ class UnlockPage(QWidget):
 
 # ------------------------------------------------------------------ kluis
 
-class _FilterModel(QSortFilterProxyModel):
-    def filterAcceptsRow(self, row, parent):
-        text = self.filterRegularExpression().pattern()
-        if not text:
-            return True
-        model = self.sourceModel()
-        needle = text.lower()
-        for col in range(model.columnCount()):
-            value = model.index(row, col, parent).data() or ""
-            if needle in value.lower():
-                return True
-        return False
+AVATAR_COLORS = ["#10a2dd", "#8559a5", "#28a745", "#e67e22", "#d13438", "#00897b", "#3f51b5", "#c2185b"]
+_avatar_cache: dict[tuple[str, str, int], QPixmap] = {}
+
+
+def avatar(title: str, size: int = 28) -> QPixmap:
+    """Gekleurd rondje met de eerste letter: zo is elk item in één oogopslag te herkennen (zoals op Android)."""
+    text = (title or "").strip()
+    letter = next((ch.upper() for ch in text if ch.isalnum()), "?")
+    color = AVATAR_COLORS[_java_hash(text.lower()) % len(AVATAR_COLORS)]
+    key = (letter, color, size)
+    if key in _avatar_cache:
+        return _avatar_cache[key]
+    ratio = 2
+    pix = QPixmap(size * ratio, size * ratio)
+    pix.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setBrush(QColor(color))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.drawEllipse(0, 0, size * ratio, size * ratio)
+    font = QFont(theme.FONT_FAMILY)
+    font.setBold(True)
+    font.setPixelSize(int(size * ratio * 0.48))
+    painter.setFont(font)
+    painter.setPen(QColor("#ffffff"))
+    painter.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, letter)
+    painter.end()
+    pix.setDevicePixelRatio(ratio)
+    _avatar_cache[key] = pix
+    return pix
+
+
+def _java_hash(text: str) -> int:
+    """Zelfde kleur als op Android (String.hashCode van Java)."""
+    h = 0
+    for ch in text:
+        h = (31 * h + ord(ch)) & 0xFFFFFFFF
+    return h if h < 0x80000000 else h - 0x100000000
+
+
+def host_of(url: str) -> str:
+    if not url:
+        return ""
+    if url.startswith("androidapp://"):
+        return url[len("androidapp://"):]
+    full = url if "://" in url else "https://" + url
+    host = QUrl(full).host()
+    return host[4:] if host.startswith("www.") else (host or url)
+
+
+def _size_text(size: int) -> str:
+    if size <= 0:
+        return ""
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.0f} KB"
+    return f"{size / 1024 / 1024:.1f} MB"
+
+
+class DetailPanel(QWidget):
+    """Rechts: alle velden van het gekozen item, extra velden, notities en bijlagen."""
+
+    copyField = Signal(str, str)          # uuid, veld ("username", "password", "url", "notes" of naam extra veld)
+    openUrl = Signal(str)
+    editRequested = Signal(str)
+    deleteRequested = Signal(str)
+    attachmentAction = Signal(str, str, int)  # actie (open/save/delete/add), uuid, bijlage-id
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._uid: str | None = None
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        outer.addWidget(self.scroll)
+        self.show_entry(None)
+
+    def show_entry(self, entry: EntryData | None) -> None:
+        self._uid = entry.uuid if entry else None
+        body = QWidget()
+        col = QVBoxLayout(body)
+        col.setContentsMargins(14, 6, 10, 10)
+        col.setSpacing(8)
+        if entry is None:
+            col.addWidget(label(T("Kies een item om de gegevens te zien.", "Choose an item to see its details."), "muted"))
+            col.addStretch(1)
+            self.scroll.setWidget(body)
+            return
+        head = QHBoxLayout()
+        pic = QLabel()
+        pic.setPixmap(avatar(entry.title, 44))
+        head.addWidget(pic)
+        titles = QVBoxLayout()
+        titles.setSpacing(0)
+        titles.addWidget(label(entry.title or T("(zonder titel)", "(untitled)"), "subtitle"))
+        if entry.group_path:
+            titles.addWidget(label(f"📁 {entry.group_path}", "purple"))
+        head.addLayout(titles, 1)
+        col.addLayout(head)
+
+        if entry.username:
+            col.addWidget(self._field(T("Gebruikersnaam", "Username"), entry.username, "username", secret=False))
+        if entry.password:
+            col.addWidget(self._field(T("Wachtwoord", "Password"), entry.password, "password", secret=True))
+        if entry.url:
+            col.addWidget(self._field(T("Website", "Website"), entry.url, "url", secret=False, link=True))
+        for f in entry.fields:
+            col.addWidget(self._field(f.name, f.value, f.name, secret=f.protected))
+        if entry.notes:
+            col.addWidget(self._field(T("Notities", "Notes"), entry.notes, "notes", secret=False, multiline=True))
+
+        col.addWidget(label(T("Bijlagen", "Attachments"), "section"))
+        for att in entry.attachments:
+            row = QFrame()
+            row.setObjectName("field")
+            r = QHBoxLayout(row)
+            r.setContentsMargins(10, 4, 4, 4)
+            name = label(f"📎 {att.name}  <span style='color:gray'>{_size_text(att.size)}</span>", wrap=True)
+            r.addWidget(name, 1)
+            for text, action, tip in ((T("Openen", "Open"), "open", ""), (T("Opslaan…", "Save…"), "save", ""),
+                                      ("✕", "delete", T("Bijlage verwijderen", "Delete attachment"))):
+                b = QToolButton()
+                b.setText(text)
+                if tip:
+                    b.setToolTip(tip)
+                b.clicked.connect(lambda _=False, a=action, i=att.id: self.attachmentAction.emit(a, self._uid or "", i))
+                r.addWidget(b)
+            col.addWidget(row)
+        add = QToolButton()
+        add.setText(T("＋ Bijlage toevoegen…", "＋ Add attachment…"))
+        add.clicked.connect(lambda: self.attachmentAction.emit("add", self._uid or "", -1))
+        col.addWidget(add, 0, Qt.AlignmentFlag.AlignLeft)
+
+        col.addStretch(1)
+        buttons = QHBoxLayout()
+        edit = primary(QPushButton(T("Bewerken", "Edit")))
+        edit.clicked.connect(lambda: self.editRequested.emit(self._uid or ""))
+        delete = QPushButton(T("Verwijderen", "Delete"))
+        delete.clicked.connect(lambda: self.deleteRequested.emit(self._uid or ""))
+        buttons.addWidget(edit)
+        buttons.addWidget(delete)
+        buttons.addStretch(1)
+        col.addLayout(buttons)
+        self.scroll.setWidget(body)
+
+    def _field(self, name: str, value: str, key: str, secret: bool, link: bool = False, multiline: bool = False) -> QFrame:
+        box = QFrame()
+        box.setObjectName("field")
+        row = QHBoxLayout(box)
+        row.setContentsMargins(10, 6, 4, 6)
+        texts = QVBoxLayout()
+        texts.setSpacing(1)
+        texts.addWidget(label(name, "fieldname", wrap=False))
+        shown = QLabel()
+        shown.setWordWrap(multiline)
+        shown.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction if secret
+                                      else Qt.TextInteractionFlag.TextSelectableByMouse)
+        if secret:
+            shown.setProperty("mono", True)
+        masked = "•" * min(max(len(value), 8), 16)
+        shown.setText(masked if secret else value)
+        texts.addWidget(shown)
+        row.addLayout(texts, 1)
+        if secret:
+            toggle = QToolButton()
+            toggle.setText(T("Toon", "Show"))
+            toggle.setCheckable(True)
+
+            def flip(on, s=shown, t=toggle):
+                s.setText(value if on else masked)
+                t.setText(T("Verberg", "Hide") if on else T("Toon", "Show"))
+            toggle.toggled.connect(flip)
+            row.addWidget(toggle)
+        if link:
+            go = QToolButton()
+            go.setText(T("Openen", "Open"))
+            go.clicked.connect(lambda: self.openUrl.emit(self._uid or ""))
+            row.addWidget(go)
+        copy = QToolButton()
+        copy.setText(T("Kopieer", "Copy"))
+        copy.clicked.connect(lambda: self.copyField.emit(self._uid or "", key))
+        row.addWidget(copy)
+        return box
 
 
 class VaultPage(QWidget):
     addRequested = Signal()
     editRequested = Signal(str)
     deleteRequested = Signal(str)
-    copyUser = Signal(str)
-    copyPassword = Signal(str)
+    copyField = Signal(str, str)
     openUrl = Signal(str)
     lockRequested = Signal()
     generatorRequested = Signal()
     menuAction = Signal(str)
+    groupAction = Signal(str, str)            # new/rename/move/delete, groep-uuid
+    attachmentAction = Signal(str, str, int)
+    switchRequested = Signal(str)             # pad, "open" (ander bestand) of "new"
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._entries: list[EntryData] = []
+        self._groups: list[GroupData] = []
+        self._current_group: str | None = None
+        self._root: str | None = None
+        self._recent: list = []
+        self._current_path = ""
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 8)
 
         top = QHBoxLayout()
         top.addWidget(_logo(28))
-        self.title = label("", "subtitle", wrap=False)
-        top.addWidget(self.title)
-        top.addSpacing(12)
+        self.db_button = QToolButton()
+        self.db_button.setObjectName("dbbutton")
+        self.db_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.db_button.setToolTip(T("Andere database kiezen", "Choose another database"))
+        self.db_menu = QMenu(self.db_button)
+        self.db_menu.aboutToShow.connect(self._fill_db_menu)
+        self.db_button.setMenu(self.db_menu)
+        top.addWidget(self.db_button)
+        top.addSpacing(8)
         self.search = QLineEdit()
-        self.search.setPlaceholderText(T("Zoeken… (Ctrl+F)", "Search… (Ctrl+F)"))
+        self.search.setPlaceholderText(T("Zoeken in alle groepen… (Ctrl+F)", "Search all groups… (Ctrl+F)"))
         self.search.setClearButtonEnabled(True)
-        self.search.textChanged.connect(self._filter)
+        self.search.textChanged.connect(lambda _t: self._fill_entries())
         top.addWidget(self.search, 1)
         add = primary(QPushButton(T("＋ Nieuw", "＋ New")))
         add.setToolTip("Ctrl+N")
         add.clicked.connect(self.addRequested)
         top.addWidget(add)
+        add_group = QPushButton(T("＋ Groep", "＋ Group"))
+        add_group.clicked.connect(lambda: self.groupAction.emit("new", self._current_group or self._root or ""))
+        top.addWidget(add_group)
         gen = QPushButton(T("Generator", "Generator"))
         gen.clicked.connect(self.generatorRequested)
         top.addWidget(gen)
@@ -290,7 +498,9 @@ class VaultPage(QWidget):
             ("sheet", T("Noodblad afdrukken…", "Print emergency sheet…")),
             ("master", T("Hoofdwachtwoord wijzigen…", "Change master password…")),
             ("hello", T("Windows Hello voor deze database…", "Windows Hello for this database…")),
+            ("favorite", T("Favoriet op het beginscherm aan/uit", "Favourite on the start screen on/off")),
             (None, None),
+            ("browser", T("Browserkoppeling…", "Browser integration…")),
             ("settings", T("Instellingen…", "Settings…")),
             ("updates", T("Controleren op updates", "Check for updates")),
             ("about", T("Over NVict Pass", "About NVict Pass")),
@@ -308,13 +518,32 @@ class VaultPage(QWidget):
         top.addWidget(lock)
         layout.addLayout(top)
 
-        self.model = QStandardItemModel(0, 3)
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
+
+        self.tree = QTreeWidget()
+        self.tree.setHeaderHidden(True)
+        self.tree.setIndentation(16)
+        self.tree.setMinimumWidth(170)
+        self.tree.itemSelectionChanged.connect(self._group_selected)
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._group_menu)
+        split.addWidget(self.tree)
+
+        middle = QWidget()
+        mid = QVBoxLayout(middle)
+        mid.setContentsMargins(0, 0, 0, 0)
+        mid.setSpacing(4)
+        self.location = label("", "muted", wrap=False)
+        mid.addWidget(self.location)
+        self.model = QStandardItemModel(0, 4)
         self.model.setHorizontalHeaderLabels([T("Titel", "Title"), T("Gebruikersnaam", "Username"),
-                                              T("Website", "Website")])
-        self.proxy = _FilterModel()
+                                              T("Website", "Website"), T("Groep", "Group")])
+        self.proxy = QSortFilterProxyModel()
         self.proxy.setSourceModel(self.model)
         self.proxy.setSortCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         self.table = QTableView()
+        self.table.setObjectName("entries")
         self.table.setModel(self.proxy)
         self.table.setSortingEnabled(True)
         self.table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
@@ -322,83 +551,141 @@ class VaultPage(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(42)
+        self.table.setIconSize(QSize(28, 28))
         self.table.setShowGrid(False)
-        self.table.setAlternatingRowColors(False)
+        self.table.setAlternatingRowColors(True)
         self.table.setWordWrap(False)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         header.setHighlightSections(False)
         self.table.doubleClicked.connect(lambda _: self._emit_selected(self.editRequested))
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._context_menu)
-        self.table.selectionModel().selectionChanged.connect(self._update_buttons)
-        layout.addWidget(self.table, 1)
-
-        self.empty = label(T("Nog geen items. Klik op <b>＋ Nieuw</b> om je eerste wachtwoord toe te voegen.",
-                             "No items yet. Click <b>＋ New</b> to add your first password."), "muted")
+        self.table.selectionModel().selectionChanged.connect(self._selection_changed)
+        mid.addWidget(self.table, 1)
+        self.empty = label("", "muted")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.empty)
+        mid.addWidget(self.empty, 1)
+        split.addWidget(middle)
 
-        actions = QHBoxLayout()
-        self.b_user = QPushButton(T("Kopieer gebruikersnaam", "Copy username"))
-        self.b_user.setToolTip("Ctrl+B")
-        self.b_user.clicked.connect(lambda: self._emit_selected(self.copyUser))
-        self.b_pass = primary(QPushButton(T("Kopieer wachtwoord", "Copy password")))
-        self.b_pass.setToolTip("Ctrl+C")
-        self.b_pass.clicked.connect(lambda: self._emit_selected(self.copyPassword))
-        self.b_url = QPushButton(T("Open website", "Open website"))
-        self.b_url.setToolTip("Ctrl+U")
-        self.b_url.clicked.connect(lambda: self._emit_selected(self.openUrl))
-        self.b_edit = QPushButton(T("Bewerken", "Edit"))
-        self.b_edit.clicked.connect(lambda: self._emit_selected(self.editRequested))
-        self.b_delete = QPushButton(T("Verwijderen", "Delete"))
-        self.b_delete.clicked.connect(lambda: self._emit_selected(self.deleteRequested))
-        for b in (self.b_user, self.b_pass, self.b_url):
-            actions.addWidget(b)
-        actions.addStretch(1)
-        actions.addWidget(self.b_edit)
-        actions.addWidget(self.b_delete)
-        layout.addLayout(actions)
+        self.detail = DetailPanel()
+        self.detail.setMinimumWidth(280)
+        self.detail.copyField.connect(self.copyField)
+        self.detail.openUrl.connect(self.openUrl)
+        self.detail.editRequested.connect(self.editRequested)
+        self.detail.deleteRequested.connect(self.deleteRequested)
+        self.detail.attachmentAction.connect(self.attachmentAction)
+        split.addWidget(self.detail)
+        split.setStretchFactor(0, 2)
+        split.setStretchFactor(1, 5)
+        split.setStretchFactor(2, 4)
+        split.setSizes([200, 520, 380])
+        layout.addWidget(split, 1)
 
         for keys, handler in (
             (QKeySequence.StandardKey.Find, lambda: (self.search.setFocus(), self.search.selectAll())),
             (QKeySequence.StandardKey.New, self.addRequested.emit),
             ("Ctrl+L", self.lockRequested.emit),
-            ("Ctrl+B", lambda: self._emit_selected(self.copyUser)),
+            ("Ctrl+B", lambda: self._emit_field("username")),
             ("Ctrl+U", lambda: self._emit_selected(self.openUrl)),
             ("Delete", lambda: self._emit_selected(self.deleteRequested)),
         ):
             sc = QShortcut(QKeySequence(keys), self)
             sc.activated.connect(handler)
         copy = QShortcut(QKeySequence.StandardKey.Copy, self.table)
-        copy.activated.connect(lambda: self._emit_selected(self.copyPassword))
+        copy.activated.connect(lambda: self._emit_field("password"))
         enter = QShortcut(QKeySequence("Return"), self.table)
         enter.activated.connect(lambda: self._emit_selected(self.editRequested))
         self.search.returnPressed.connect(self._focus_first)
-        self._update_buttons()
 
     # --- gegevens ----------------------------------------------------------
 
-    def set_entries(self, name: str, entries: list[EntryData], keep: str | None = None) -> None:
-        self.title.setText(name)
+    def set_data(self, name: str, path: str, recent: list, groups: list[GroupData], entries: list[EntryData],
+                 keep: str | None = None, group: str | None = None) -> None:
+        self.db_button.setText(f"{name}  ▾")
+        self._current_path = path
+        self._recent = recent
         selected = keep or self.selected_uuid()
+        self._entries = entries
+        self._groups = groups
+        self._root = next((g.uuid for g in groups if g.parent is None), None)
+        known = {g.uuid for g in groups}
+        if group is not None:
+            self._current_group = group
+        if self._current_group not in known:
+            self._current_group = self._root
+        self._fill_tree()
+        self._fill_entries(selected)
+
+    def current_group(self) -> str | None:
+        return self._current_group
+
+    def _fill_tree(self):
+        self.tree.blockSignals(True)
+        self.tree.clear()
+        items: dict[str, QTreeWidgetItem] = {}
+        for g in self._groups:
+            count = sum(1 for e in self._entries if e.group_uuid == g.uuid)
+            if g.parent is None:
+                item = QTreeWidgetItem([T("🏠  Alles", "🏠  All") + (f"   {count}" if count else "")])
+                self.tree.addTopLevelItem(item)
+            else:
+                item = QTreeWidgetItem([f"📁  {g.name}" + (f"   {count}" if count else "")])
+                parent = items.get(g.parent)
+                (parent.addChild(item) if parent is not None else self.tree.addTopLevelItem(item))
+            item.setData(0, Qt.ItemDataRole.UserRole, g.uuid)
+            item.setToolTip(0, g.path or g.name)
+            items[g.uuid] = item
+        self.tree.expandAll()
+        if self._current_group in items:
+            self.tree.setCurrentItem(items[self._current_group])
+        self.tree.blockSignals(False)
+
+    def _fill_entries(self, keep: str | None = None):
+        keep = keep or self.selected_uuid()
+        needle = self.search.text().strip().lower()
+        if needle:
+            shown = [e for e in self._entries if needle in " ".join(
+                [e.title, e.username, e.url, e.notes] + [f.value for f in e.fields if not f.protected]).lower()]
+            self.location.setText(T(f"Zoekresultaten in alle groepen ({len(shown)})", f"Search results in all groups ({len(shown)})"))
+        else:
+            shown = [e for e in self._entries if e.group_uuid == self._current_group]
+            group = next((g for g in self._groups if g.uuid == self._current_group), None)
+            where = group.path if group and group.path else T("Alles (hoofdgroep)", "All (root group)")
+            self.location.setText(f"📁 {where}")
+        self.table.setColumnHidden(3, not needle)
         self.model.removeRows(0, self.model.rowCount())
-        for e in entries:
+        bold = QFont()
+        bold.setBold(True)
+        for e in shown:
             row = []
-            for value in (e.title, e.username, e.url):
+            for col, value in enumerate((e.title or T("(zonder titel)", "(untitled)"), e.username, host_of(e.url), e.group_path)):
                 item = QStandardItem(value)
                 item.setData(e.uuid, Qt.ItemDataRole.UserRole)
+                if col == 0:
+                    item.setData(avatar(e.title), Qt.ItemDataRole.DecorationRole)
+                    item.setFont(bold)
+                    if e.attachments:
+                        item.setToolTip(T("Heeft bijlagen", "Has attachments"))
                 row.append(item)
             self.model.appendRow(row)
-        self.empty.setVisible(not entries)
-        self.table.setVisible(bool(entries))
-        if selected:
-            self.select(selected)
+        has = bool(shown)
+        self.table.setVisible(has)
+        self.empty.setVisible(not has)
+        if not has:
+            self.empty.setText(T("Niets gevonden.", "Nothing found.") if needle else (
+                T("Nog geen items. Klik op <b>＋ Nieuw</b> om je eerste wachtwoord toe te voegen.",
+                  "No items yet. Click <b>＋ New</b> to add your first password.") if not self._entries
+                else T("Deze groep is leeg.", "This group is empty.")))
+        if keep:
+            self.select(keep)
         if self.selected_uuid() is None and self.proxy.rowCount():
             self.table.selectRow(0)
-        self._update_buttons()
+        self._selection_changed()
 
     def select(self, uid: str) -> None:
         for r in range(self.proxy.rowCount()):
@@ -413,14 +700,62 @@ class VaultPage(QWidget):
 
     def clear(self) -> None:
         self.model.removeRows(0, self.model.rowCount())
+        self.tree.clear()
         self.search.clear()
+        self._entries, self._groups = [], []
+        self.detail.show_entry(None)
 
     # --- intern ------------------------------------------------------------
 
-    def _filter(self, text: str):
-        self.proxy.setFilterFixedString(text.strip())
-        if self.proxy.rowCount() and self.selected_uuid() is None:
-            self.table.selectRow(0)
+    def _selection_changed(self, *_):
+        uid = self.selected_uuid()
+        self.detail.show_entry(next((e for e in self._entries if e.uuid == uid), None))
+
+    def _group_selected(self):
+        item = self.tree.currentItem()
+        if item is None:
+            return
+        self._current_group = item.data(0, Qt.ItemDataRole.UserRole)
+        if self.search.text():
+            self.search.blockSignals(True)
+            self.search.clear()
+            self.search.blockSignals(False)
+        self._fill_entries()
+
+    def _group_menu(self, pos):
+        item = self.tree.itemAt(pos)
+        if item is None:
+            return
+        uid = item.data(0, Qt.ItemDataRole.UserRole)
+        menu = QMenu(self)
+        actions = {menu.addAction(T("Nieuwe subgroep…", "New subgroup…")): "new"}
+        if uid != self._root:
+            actions[menu.addAction(T("Naam wijzigen…", "Rename…"))] = "rename"
+            actions[menu.addAction(T("Verplaatsen naar…", "Move to…"))] = "move"
+            menu.addSeparator()
+            actions[menu.addAction(T("Verwijderen", "Delete"))] = "delete"
+        chosen = menu.exec(self.tree.viewport().mapToGlobal(pos))
+        if chosen in actions:
+            self.groupAction.emit(actions[chosen], uid)
+
+    def _fill_db_menu(self):
+        self.db_menu.clear()
+        here = str(Path(self._current_path)).lower() if self._current_path else ""
+        others = [r for r in self._recent if str(Path(r.path)).lower() != here]
+        others.sort(key=lambda r: not getattr(r, "favorite", False))
+        if not others:
+            none = self.db_menu.addAction(T("Nog geen andere databases geopend", "No other databases opened yet"))
+            none.setEnabled(False)
+        for r in others:
+            star = "★  " if getattr(r, "favorite", False) else ""
+            action = self.db_menu.addAction(f"{star}{Path(r.path).stem}")
+            action.setToolTip(r.path)
+            action.triggered.connect(lambda _=False, p=r.path: self.switchRequested.emit(p))
+        self.db_menu.addSeparator()
+        self.db_menu.addAction(T("Ander bestand openen…", "Open another file…")).triggered.connect(
+            lambda: self.switchRequested.emit("open"))
+        self.db_menu.addAction(T("Nieuwe database maken…", "Create a new database…")).triggered.connect(
+            lambda: self.switchRequested.emit("new"))
 
     def _focus_first(self):
         if self.proxy.rowCount():
@@ -433,10 +768,10 @@ class VaultPage(QWidget):
         if uid:
             signal.emit(uid)
 
-    def _update_buttons(self, *_):
-        has = self.selected_uuid() is not None
-        for b in (self.b_user, self.b_pass, self.b_url, self.b_edit, self.b_delete):
-            b.setEnabled(has)
+    def _emit_field(self, field: str):
+        uid = self.selected_uuid()
+        if uid:
+            self.copyField.emit(uid, field)
 
     def _context_menu(self, pos):
         index = self.table.indexAt(pos)
@@ -445,19 +780,19 @@ class VaultPage(QWidget):
         self.table.selectRow(index.row())
         menu = QMenu(self)
         items = [
-            (T("Kopieer gebruikersnaam", "Copy username"), self.copyUser),
-            (T("Kopieer wachtwoord", "Copy password"), self.copyPassword),
-            (T("Open website", "Open website"), self.openUrl),
+            (T("Kopieer gebruikersnaam", "Copy username"), lambda: self._emit_field("username")),
+            (T("Kopieer wachtwoord", "Copy password"), lambda: self._emit_field("password")),
+            (T("Open website", "Open website"), lambda: self._emit_selected(self.openUrl)),
             (None, None),
-            (T("Bewerken", "Edit"), self.editRequested),
-            (T("Verwijderen", "Delete"), self.deleteRequested),
+            (T("Bewerken", "Edit"), lambda: self._emit_selected(self.editRequested)),
+            (T("Verwijderen", "Delete"), lambda: self._emit_selected(self.deleteRequested)),
         ]
         actions = {}
-        for text, signal in items:
+        for text, handler in items:
             if text is None:
                 menu.addSeparator()
             else:
-                actions[menu.addAction(text)] = signal
+                actions[menu.addAction(text)] = handler
         chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
         if chosen in actions:
-            self._emit_selected(actions[chosen])
+            actions[chosen]()

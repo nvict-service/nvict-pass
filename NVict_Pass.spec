@@ -72,10 +72,43 @@ exe = EXE(
     version='version_info.txt',
 )
 
+# Browserkoppeling: klein consoleprogramma dat de browser start (native messaging, KeePassXC-Browser)
+b = Analysis(
+    ['NVict_Pass_Browser.py'],
+    pathex=[],
+    binaries=[],
+    datas=[],
+    hiddenimports=collect_submodules('nacl'),
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=excludes + ['PySide6', 'shiboken6', 'pykeepass', 'lxml', 'argon2', 'zxcvbn', 'winrt'],
+    noarchive=False,
+    optimize=0,
+)
+pyz_b = PYZ(b.pure)
+exe_b = EXE(
+    pyz_b,
+    b.scripts,
+    [],
+    exclude_binaries=True,
+    name='NVict_Pass_Browser',
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=True,
+    icon=['favicon.ico'],
+    version='version_info.txt',
+)
+
 coll = COLLECT(
     exe,
+    exe_b,
     a.binaries,
     a.datas,
+    b.binaries,
+    b.datas,
     strip=False,
     upx=False,
     upx_exclude=[],

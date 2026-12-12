@@ -20,7 +20,7 @@ import re
 import secrets
 import time
 import uuid as uuidlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -58,6 +58,21 @@ class MasterKeyChangedElsewhere(VaultError):
 
 
 @dataclass
+class CustomField:
+    """Extra veld zoals KeePass dat kent (alles behalve titel, gebruikersnaam, wachtwoord, URL en notities)."""
+    name: str
+    value: str
+    protected: bool = False
+
+
+@dataclass
+class AttachmentInfo:
+    name: str
+    size: int
+    id: int
+
+
+@dataclass
 class EntryData:
     uuid: str
     title: str
@@ -65,6 +80,24 @@ class EntryData:
     password: str
     url: str
     modified: datetime | None = None
+    notes: str = ""
+    fields: list[CustomField] = field(default_factory=list)
+    attachments: list[AttachmentInfo] = field(default_factory=list)
+    group_uuid: str = ""
+    #: pad van de groep zonder de hoofdgroep, bv. "Werk / Klanten"; leeg = hoofdgroep
+    group_path: str = ""
+
+
+@dataclass
+class GroupData:
+    uuid: str
+    name: str
+    parent: str | None
+    #: volledig pad zonder de hoofdgroep; leeg voor de hoofdgroep zelf
+    path: str
+    depth: int
+    entry_count: int
+    group_count: int
 
 
 @dataclass
@@ -246,18 +279,55 @@ class Vault:
     def locked(self) -> bool:
         return self._kp is None
 
-    # --- items -------------------------------------------------------------
+    # --- lezen -------------------------------------------------------------
 
-    def _visible_entries(self):
-        kp = self._kp
-        bin_group = kp.recyclebin_group
-        for entry in kp.entries:
-            if bin_group is not None and _in_group(entry, bin_group):
-                continue
-            yield entry
+    def _bin(self):
+        group = self._kp.recyclebin_group
+        if group is None or group.uuid == self._kp.root_group.uuid:
+            return None
+        return group
+
+    def _bin_enabled(self) -> bool:
+        el = self._kp.tree.getroot().find("Meta/RecycleBinEnabled")
+        return el is not None and (el.text or "").strip().lower() == "true"
+
+    def _walk(self):
+        """(groep, pad, diepte) in boomvolgorde, zonder de prullenbak."""
+        bin_group = self._bin()
+        bin_uuid = bin_group.uuid if bin_group is not None else None
+
+        def go(group, path, depth):
+            if bin_uuid is not None and group.uuid == bin_uuid:
+                return
+            yield group, path, depth
+            for child in sorted(group.subgroups, key=lambda g: (g.name or "").lower()):
+                child_path = (child.name or "") if not path else f"{path} / {child.name or ''}"
+                yield from go(child, child_path, depth + 1)
+
+        yield from go(self._kp.root_group, "", 0)
+
+    @property
+    def root_uuid(self) -> str:
+        return str(self._kp.root_group.uuid)
+
+    def groups(self) -> list[GroupData]:
+        bin_group = self._bin()
+        bin_uuid = bin_group.uuid if bin_group is not None else None
+        result = []
+        for group, path, depth in self._walk():
+            parent = group.parentgroup
+            result.append(GroupData(
+                uuid=str(group.uuid), name=group.name or "", path=path, depth=depth,
+                parent=str(parent.uuid) if parent is not None else None,
+                entry_count=len(group.entries),
+                group_count=sum(1 for g in group.subgroups if g.uuid != bin_uuid),
+            ))
+        return result
 
     def entries(self) -> list[EntryData]:
-        result = [_to_data(e) for e in self._visible_entries()]
+        result = []
+        for group, path, _depth in self._walk():
+            result.extend(_to_data(e, str(group.uuid), path) for e in group.entries)
         result.sort(key=lambda e: (e.title or "").lower())
         return result
 
@@ -267,36 +337,143 @@ class Vault:
             raise VaultError("Dit item bestaat niet meer (misschien verwijderd op een ander apparaat).")
         return entry
 
-    def get(self, uid: str) -> EntryData:
-        return _to_data(self._find(uid))
+    def _find_group(self, uid: str | None):
+        if not uid:
+            return self._kp.root_group
+        group = self._kp.find_groups(uuid=uuidlib.UUID(uid), first=True)
+        if group is None:
+            raise VaultError("Deze groep bestaat niet meer (misschien verwijderd op een ander apparaat).")
+        return group
 
-    def add(self, title: str, username: str, password: str, url: str) -> str:
+    def get(self, uid: str) -> EntryData:
+        entry = self._find(uid)
+        paths = {str(g.uuid): p for g, p, _d in self._walk()}
+        group_uuid = str(entry.group.uuid)
+        return _to_data(entry, group_uuid, paths.get(group_uuid, ""))
+
+    def attachment(self, uid: str, attachment_id: int) -> tuple[str, bytes]:
+        for att in self._find(uid).attachments:
+            if att.id == attachment_id:
+                return att.filename or "bijlage", att.data or b""
+        raise VaultError("Deze bijlage bestaat niet meer.")
+
+    # --- items -------------------------------------------------------------
+
+    def add(self, title: str, username: str, password: str, url: str, notes: str = "",
+            fields: list[CustomField] | None = None, group: str | None = None) -> str:
         entry = self._kp.add_entry(
-            self._kp.root_group, title or "", username or "", password or "", url=url or None,
-            force_creation=True,
+            self._find_group(group), title or "", username or "", password or "", url=url or None,
+            notes=notes or None, force_creation=True,
         )
+        for f in fields or []:
+            if f.name and f.name not in _RESERVED:
+                entry.set_custom_property(f.name, f.value or "", protect=f.protected)
         self.save()
         return str(entry.uuid)
 
-    def update(self, uid: str, title: str, username: str, password: str, url: str) -> None:
+    def update(self, uid: str, title: str, username: str, password: str, url: str,
+               notes: str | None = None, fields: list[CustomField] | None = None,
+               group: str | None = None) -> None:
         entry = self._find(uid)
-        if (entry.title or "", entry.username or "", entry.password or "", entry.url or "") == (
-            title or "", username or "", password or "", url or ""
-        ):
+        current = _to_data(entry)
+        new_notes = current.notes if notes is None else notes
+        new_fields = current.fields if fields is None else [f for f in fields if f.name and f.name not in _RESERVED]
+        changed = (current.title, current.username, current.password, current.url, current.notes) != (
+            title or "", username or "", password or "", url or "", new_notes or ""
+        ) or _field_key(current.fields) != _field_key(new_fields)
+        target = self._find_group(group) if group else None
+        moved = target is not None and target.uuid != entry.group.uuid
+        if not changed and not moved:
             return
+        if changed:
+            entry.save_history()
+            entry.title = title or ""
+            entry.username = username or ""
+            entry.password = password or ""
+            entry.url = url or ""
+            entry.notes = new_notes or ""
+            for name in list(entry.custom_properties):
+                entry.delete_custom_property(name)
+            for f in new_fields:
+                entry.set_custom_property(f.name, f.value or "", protect=f.protected)
+            entry.touch(modify=True)
+        if moved:
+            _move(self._kp, entry._element, target._element)
+        self.save()
+
+    def add_attachment(self, uid: str, filename: str, data: bytes) -> None:
+        entry = self._find(uid)
         entry.save_history()
-        entry.title = title or ""
-        entry.username = username or ""
-        entry.password = password or ""
-        entry.url = url or ""
+        binary_id = self._kp.add_binary(data, compressed=True, protected=False)
+        entry.add_attachment(binary_id, filename)
         entry.touch(modify=True)
         self.save()
 
-    def delete(self, uid: str) -> None:
+    def delete_attachment(self, uid: str, attachment_id: int) -> None:
         entry = self._find(uid)
-        self._kp.delete_entry(entry)
-        mergemod.record_deletion(self._kp, mergemod.uuid_text(entry.uuid))
+        for att in entry.attachments:
+            if att.id == attachment_id:
+                entry.save_history()
+                entry.delete_attachment(att)
+                entry.touch(modify=True)
+                self.save()
+                return
+
+    def delete(self, uid: str) -> None:
+        """Naar de prullenbak als de database die gebruikt (zoals KeePass), anders echt verwijderen."""
+        entry = self._find(uid)
+        bin_group = self._bin()
+        if bin_group is not None and self._bin_enabled():
+            _move(self._kp, entry._element, bin_group._element)
+        else:
+            self._kp.delete_entry(entry)
+            mergemod.record_deletion(self._kp, mergemod.uuid_text(entry.uuid))
         self.save()
+
+    # --- groepen -----------------------------------------------------------
+
+    def add_group(self, parent: str | None, name: str) -> str:
+        group = self._kp.add_group(self._find_group(parent), name)
+        self.save()
+        return str(group.uuid)
+
+    def rename_group(self, uid: str, name: str) -> None:
+        group = self._find_group(uid)
+        group.name = name
+        if group.uuid == self._kp.root_group.uuid:
+            self._kp.database_name = name
+        group.touch(modify=True)
+        self.save()
+
+    def move_group(self, uid: str, parent: str) -> None:
+        group = self._find_group(uid)
+        target = self._find_group(parent)
+        if group.uuid == self._kp.root_group.uuid or group.uuid == target.uuid:
+            return
+        cursor = target
+        while cursor is not None:  # niet in een eigen subgroep zetten
+            if cursor.uuid == group.uuid:
+                return
+            cursor = cursor.parentgroup
+        _move(self._kp, group._element, target._element)
+        self.save()
+
+    def delete_group(self, uid: str) -> bool:
+        """Naar de prullenbak als de database die gebruikt, anders alleen als de groep leeg is.
+        Geeft False als de groep niet leeg is en er geen prullenbak is."""
+        group = self._find_group(uid)
+        if group.uuid == self._kp.root_group.uuid:
+            return False
+        bin_group = self._bin()
+        if bin_group is not None and self._bin_enabled():
+            _move(self._kp, group._element, bin_group._element)
+        else:
+            if group.entries or group.subgroups:
+                return False
+            self._kp.delete_group(group)
+            mergemod.record_deletion(self._kp, mergemod.uuid_text(group.uuid))
+        self.save()
+        return True
 
     # --- opslaan en synchroniseren -----------------------------------------
 
@@ -370,10 +547,41 @@ def _in_group(entry, group) -> bool:
     return False
 
 
-def _to_data(entry) -> EntryData:
+_RESERVED = {"Title", "UserName", "Password", "URL", "Notes", "otp"}
+
+
+def _field_key(fields: list[CustomField]) -> list[tuple]:
+    return sorted((f.name, f.value or "", bool(f.protected)) for f in fields)
+
+
+def _move(kp: PyKeePass, element, target_group_element) -> None:
+    """Item of groep naar een andere groep, met de verplaatstijd (LocationChanged) zoals KeePass."""
+    element.getparent().remove(element)
+    if element.tag == "Entry":
+        mergemod._insert_entry(target_group_element, element)
+    else:
+        target_group_element.append(element)
+    loc = element.find("Times/LocationChanged")
+    if loc is not None:
+        loc.text = kp._encode_time(datetime.now(timezone.utc))
+
+
+def _to_data(entry, group_uuid: str = "", group_path: str = "") -> EntryData:
     modified = entry.mtime
     if modified is not None and modified.tzinfo is None:
         modified = modified.replace(tzinfo=timezone.utc)
+    fields = []
+    for name, value in sorted(entry.custom_properties.items(), key=lambda kv: kv[0].lower()):
+        if name in _RESERVED:
+            continue
+        fields.append(CustomField(name, value or "", bool(entry.is_custom_property_protected(name))))
+    attachments = []
+    for att in entry.attachments:
+        try:
+            size = len(att.data or b"")
+        except Exception:
+            size = 0
+        attachments.append(AttachmentInfo(att.filename or "bijlage", size, att.id))
     return EntryData(
         uuid=str(entry.uuid),
         title=entry.title or "",
@@ -381,4 +589,9 @@ def _to_data(entry) -> EntryData:
         password=entry.password or "",
         url=entry.url or "",
         modified=modified,
+        notes=entry.notes or "",
+        fields=fields,
+        attachments=attachments,
+        group_uuid=group_uuid,
+        group_path=group_path,
     )

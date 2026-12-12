@@ -84,6 +84,10 @@ Root: HKA; Subkey: "Software\Classes\NVictPass.kdbx\shell\open\command"; ValueTy
 Root: HKA; Subkey: "Software\Classes\.kdbx\OpenWithProgids"; ValueType: string; ValueName: "NVictPass.kdbx"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\{#MyAppExeName}"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey
 
+[UninstallRun]
+; Browserkoppeling afmelden (laat een registratie van KeePassXC staan)
+Filename: "{app}\NVict_Pass_Browser.exe"; Parameters: "--unregister"; Flags: runhidden waituntilterminated; RunOnceId: "NVictPassBrowser"
+
 [Code]
 function GetUninstallString(): String;
 var
@@ -105,6 +109,8 @@ begin
   if CurStep = ssInstall then
   begin
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "NVict Pass.exe" /T', '', SW_HIDE, ewWaitUntilTerminated, iResultCode);
+    // De browserkoppeling draait zolang de browser open is; anders kan het bestand niet worden vervangen
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "NVict_Pass_Browser.exe" /T', '', SW_HIDE, ewWaitUntilTerminated, iResultCode);
     sUnInstallString := GetUninstallString();
     if sUnInstallString <> '' then
     begin

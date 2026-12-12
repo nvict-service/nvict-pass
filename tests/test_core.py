@@ -16,7 +16,7 @@ from pykeepass.kdbx_parsing.kdbx4 import kdf_uuids  # noqa: E402
 
 from nvict_pass.core import generator, keyfile, strength  # noqa: E402
 from nvict_pass.core.vault import (  # noqa: E402
-    MasterKeyChangedElsewhere, NotADatabaseError, Vault, WrongKeyError, composite_key,
+    CustomField, MasterKeyChangedElsewhere, NotADatabaseError, Vault, WrongKeyError, composite_key,
 )
 
 PW = "Kerst-Boom-Sluis-2026!"
@@ -181,6 +181,70 @@ def test_merge_with_keepassxc_style_groups(tmp_path):
     final = PyKeePass(str(path), password=PW)
     assert sorted(e.title for e in final.entries) == ["Intranet", "Thuis"]
     assert final.find_entries(title="Intranet", first=True).group.name == "Werk"
+
+
+def test_groups_fields_and_attachments(tmp_path):
+    pc, path = _new(tmp_path)
+    werk = pc.add_group(None, "Werk")
+    klanten = pc.add_group(werk, "Klanten")
+    uid = pc.add("Portaal", "neil", "pw", "https://portaal.example", notes="regel 1",
+                 fields=[CustomField("Klantnummer", "123"), CustomField("PIN", "0000", True)], group=klanten)
+    pc.add_attachment(uid, "contract.pdf", b"%PDF-test")
+    again = Vault.open(path, composite_key(PW))
+    item = again.get(uid)
+    assert item.group_path == "Werk / Klanten"
+    assert [(f.name, f.value, f.protected) for f in item.fields] == [("Klantnummer", "123", False), ("PIN", "0000", True)]
+    assert item.notes == "regel 1"
+    assert [a.name for a in item.attachments] == ["contract.pdf"]
+    assert again.attachment(uid, item.attachments[0].id) == ("contract.pdf", b"%PDF-test")
+    paths = [g.path for g in again.groups()]
+    assert paths == ["", "Werk", "Werk / Klanten"]
+    # Velden wijzigen en verplaatsen naar Werk
+    again.update(uid, "Portaal", "neil", "pw", "https://portaal.example", "regel 1",
+                 [CustomField("Klantnummer", "456")], group=werk)
+    final = Vault.open(path, composite_key(PW)).get(uid)
+    assert final.group_path == "Werk"
+    assert [(f.name, f.value) for f in final.fields] == [("Klantnummer", "456")]
+    assert [a.name for a in final.attachments] == ["contract.pdf"]
+
+
+def test_delete_group_only_when_empty_without_recycle_bin(tmp_path):
+    pc, path = _new(tmp_path)
+    g = pc.add_group(None, "Leeg")
+    full = pc.add_group(None, "Vol")
+    pc.add("Iets", "", "", "", group=full)
+    assert pc.delete_group(g) is True
+    assert pc.delete_group(full) is False
+    assert [x.name for x in Vault.open(path, composite_key(PW)).groups()][1:] == ["Vol"]
+
+
+def test_move_to_group_travels_to_other_device(tmp_path):
+    pc, path = _new(tmp_path)
+    uid = pc.add("Bank", "", "", "")
+    phone = Vault.open(path, composite_key(PW))
+    werk = pc.add_group(None, "Werk")
+    pc.update(uid, "Bank", "", "", "", group=werk)
+    phone.add("Van telefoon", "", "", "")  # samenvoegen met de verplaatsing van de pc
+    final = Vault.open(path, composite_key(PW))
+    assert final.get(uid).group_path == "Werk"
+
+
+def test_opens_keepass_database_with_nested_groups(tmp_path):
+    """Een database uit KeePass met mappen, extra velden en een bijlage."""
+    pc, path = _new(tmp_path)
+    kp = PyKeePass(str(path), password=PW)
+    a = kp.add_group(kp.root_group, "Privé")
+    b = kp.add_group(a, "Bank")
+    e = kp.add_entry(b, "ING", "neil", "pw")
+    e.set_custom_property("Rekening", "NL00TEST0123456789")
+    e.set_custom_property("Pincode", "1234", protect=True)
+    bid = kp.add_binary(b"hallo", compressed=True)
+    e.add_attachment(bid, "notitie.txt")
+    kp.save()
+    item = Vault.open(path, composite_key(PW)).entries()[0]
+    assert item.group_path == "Privé / Bank"
+    assert {f.name: f.protected for f in item.fields} == {"Pincode": True, "Rekening": False}
+    assert item.attachments[0].name == "notitie.txt" and item.attachments[0].size == 5
 
 
 # ---------------------------------------------------------------- sleutelbestand

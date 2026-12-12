@@ -9,8 +9,8 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout,
-    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton, QSlider, QSpinBox, QTextBrowser,
-    QVBoxLayout,
+    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
+    QPushButton, QRadioButton, QSlider, QSpinBox, QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout,
     QWidget,
 )
 
@@ -18,6 +18,7 @@ import version
 
 from ..core import cloud, generator, keyfile as keyfilemod, strength
 from ..core.settings import Settings
+from ..core.vault import CustomField
 from .i18n import T
 from .resources import resource_path
 from .widgets import PasswordEdit, StrengthBar, label, primary
@@ -130,11 +131,13 @@ class GeneratorDialog(QDialog):
 # ------------------------------------------------------------------ item
 
 class EntryDialog(QDialog):
-    def __init__(self, parent=None, entry=None, clipboard=None):
+    """Item maken of bewerken: standaardvelden, groep, notities en extra velden (zoals KeePass)."""
+
+    def __init__(self, parent=None, entry=None, clipboard=None, groups=None, group: str | None = None):
         super().__init__(parent)
         self._clipboard = clipboard
         self.setWindowTitle(T("Item bewerken", "Edit item") if entry else T("Nieuw item", "New item"))
-        self.setMinimumWidth(520)
+        self.setMinimumWidth(600)
         layout = QVBoxLayout(self)
         form = QFormLayout()
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
@@ -148,12 +151,42 @@ class EntryDialog(QDialog):
         self.password.textChanged.connect(self.strength.update_for)
         self.url = QLineEdit()
         self.url.setPlaceholderText("https://")
+        self.group = QComboBox()
+        for g in groups or []:
+            text = T("Alles (hoofdgroep)", "All (root group)") if g.parent is None else ("    " * (g.depth - 1)) + "📁 " + g.name
+            self.group.addItem(text, g.uuid)
+        self.notes = QPlainTextEdit()
+        self.notes.setFixedHeight(80)
         form.addRow(T("Titel", "Title"), self.title)
         form.addRow(T("Gebruikersnaam", "Username"), self.username)
         form.addRow(T("Wachtwoord", "Password"), self.password)
         form.addRow("", self.strength)
         form.addRow(T("Website", "Website"), self.url)
+        if groups:
+            form.addRow(T("Groep", "Group"), self.group)
+        form.addRow(T("Notities", "Notes"), self.notes)
         layout.addLayout(form)
+
+        layout.addWidget(label(T("Extra velden", "Extra fields"), "section"))
+        self.fields = QTableWidget(0, 3)
+        self.fields.setHorizontalHeaderLabels([T("Naam", "Name"), T("Waarde", "Value"), T("Geheim", "Secret")])
+        self.fields.verticalHeader().setVisible(False)
+        header = self.fields.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.fields.setMinimumHeight(110)
+        layout.addWidget(self.fields)
+        row = QHBoxLayout()
+        add = QPushButton(T("＋ Veld toevoegen", "＋ Add field"))
+        add.clicked.connect(lambda: self._add_field("", "", False))
+        remove = QPushButton(T("Veld verwijderen", "Remove field"))
+        remove.clicked.connect(lambda: self.fields.removeRow(self.fields.currentRow()) if self.fields.currentRow() >= 0 else None)
+        row.addWidget(add)
+        row.addWidget(remove)
+        row.addStretch(1)
+        layout.addLayout(row)
+
         self.error = label("", "error")
         layout.addWidget(self.error)
         layout.addWidget(_buttons(self, T("Opslaan", "Save")))
@@ -162,27 +195,99 @@ class EntryDialog(QDialog):
             self.username.setText(entry.username)
             self.password.setText(entry.password)
             self.url.setText(entry.url)
+            self.notes.setPlainText(entry.notes)
+            for f in entry.fields:
+                self._add_field(f.name, f.value, f.protected)
+            group = entry.group_uuid or group
         else:
             self.password.setText(generator.generate(GeneratorDialog._options))
+        if group:
+            self.group.setCurrentIndex(max(0, self.group.findData(group)))
         self.title.setFocus()
+
+    def _add_field(self, name: str, value: str, protected: bool):
+        r = self.fields.rowCount()
+        self.fields.insertRow(r)
+        self.fields.setItem(r, 0, QTableWidgetItem(name))
+        self.fields.setItem(r, 1, QTableWidgetItem(value))
+        check = QTableWidgetItem()
+        check.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+        check.setCheckState(Qt.CheckState.Checked if protected else Qt.CheckState.Unchecked)
+        self.fields.setItem(r, 2, check)
+        if not name:
+            self.fields.setCurrentCell(r, 0)
+            self.fields.editItem(self.fields.item(r, 0))
 
     def _generate(self):
         dialog = GeneratorDialog(self, use_button=True)
         if dialog.exec():
             self.password.setText(dialog.password())
 
+    def _field_values(self) -> list[CustomField]:
+        result = []
+        for r in range(self.fields.rowCount()):
+            name = (self.fields.item(r, 0).text() if self.fields.item(r, 0) else "").strip()
+            value = self.fields.item(r, 1).text() if self.fields.item(r, 1) else ""
+            secret = self.fields.item(r, 2) is not None and self.fields.item(r, 2).checkState() == Qt.CheckState.Checked
+            if name:
+                result.append(CustomField(name, value, secret))
+        return result
+
     def accept(self):
         if not self.title.text().strip():
             self.error.setText(T("Geef het item een titel.", "Give the item a title."))
             self.title.setFocus()
             return
+        names = [f.name for f in self._field_values()]
+        reserved = {"Title", "UserName", "Password", "URL", "Notes", "otp"}
+        if len(names) != len(set(names)):
+            self.error.setText(T("Twee extra velden hebben dezelfde naam.", "Two extra fields have the same name."))
+            return
+        if any(n in reserved for n in names):
+            self.error.setText(T("Deze veldnaam is gereserveerd door KeePass. Kies een andere naam.",
+                                 "This field name is reserved by KeePass. Choose another name."))
+            return
         url = self.url.text().strip()
-        if url and "://" not in url:
+        if url and "://" not in url and not url.startswith("androidapp:"):
             self.url.setText("https://" + url)
         super().accept()
 
-    def values(self) -> tuple[str, str, str, str]:
-        return (self.title.text().strip(), self.username.text().strip(), self.password.text(), self.url.text().strip())
+    def values(self) -> dict:
+        return {
+            "title": self.title.text().strip(), "username": self.username.text().strip(),
+            "password": self.password.text(), "url": self.url.text().strip(),
+            "notes": self.notes.toPlainText(), "fields": self._field_values(),
+            "group": self.group.currentData() if self.group.count() else None,
+        }
+
+
+class GroupPickDialog(QDialog):
+    """Een groep kiezen (bij verplaatsen)."""
+
+    def __init__(self, parent, title: str, groups, exclude: str | None = None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setMinimumWidth(360)
+        layout = QVBoxLayout(self)
+        self.list = QListWidget()
+        excluded_path = next((g.path for g in groups if g.uuid == exclude), None)
+        for g in groups:
+            if excluded_path is not None and g.parent is not None and (
+                    g.path == excluded_path or g.path.startswith(excluded_path + " / ")):
+                continue
+            text = T("🏠 Alles (hoofdgroep)", "🏠 All (root group)") if g.parent is None else ("    " * g.depth) + "📁 " + g.name
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, g.uuid)
+            self.list.addItem(item)
+        self.list.itemDoubleClicked.connect(lambda _i: self.accept())
+        if self.list.count():
+            self.list.setCurrentRow(0)
+        layout.addWidget(self.list)
+        layout.addWidget(_buttons(self, T("Verplaatsen", "Move")))
+
+    def chosen(self) -> str | None:
+        item = self.list.currentItem()
+        return item.data(Qt.ItemDataRole.UserRole) if item else None
 
 
 # ------------------------------------------------------------------ sleutel herstellen
@@ -354,8 +459,13 @@ class SettingsDialog(QDialog):
         form.addRow(T("Klembord wissen na", "Clear clipboard after"), self.clipboard)
 
         self.hello_days = QSpinBox()
-        self.hello_days.setRange(1, 30)
+        self.hello_days.setRange(0, 30)
         self.hello_days.setSuffix(T(" dagen", " days"))
+        self.hello_days.setSpecialValueText(T("Nooit (alleen Windows Hello)", "Never (Windows Hello only)"))
+        self.hello_days.setToolTip(T("Op 'Nooit' vraagt NVict Pass het hoofdwachtwoord niet meer zolang Windows Hello werkt. "
+                                     "Het noodblad blijft dan je enige reserve.",
+                                     "With 'Never' NVict Pass no longer asks for the master password while Windows Hello works. "
+                                     "The emergency sheet is then your only backup."))
         self.hello_days.setValue(settings.hello_days)
         self.hello_days.setEnabled(hello_available)
         form.addRow(T("Hoofdwachtwoord vragen na", "Ask master password after"), self.hello_days)
@@ -377,11 +487,135 @@ class SettingsDialog(QDialog):
         s.theme = self.theme.currentData()
         s.autolock_minutes = self.autolock.value()
         s.clipboard_seconds = self.clipboard.value()
+        if self.hello_days.value() > 0:
+            s.hello_days_last = self.hello_days.value()
         s.hello_days = self.hello_days.value()
         s.lock_on_minimize = self.minimize.isChecked()
         s.check_updates = self.updates.isChecked()
         s.save()
         super().accept()
+
+
+# ------------------------------------------------------------------ browserkoppeling
+
+CHROME_STORE = "https://chromewebstore.google.com/detail/keepassxc-browser/oboonakemofpalcgghocfoadofidjkkk"
+EDGE_STORE = "https://microsoftedge.microsoft.com/addons/detail/keepassxcbrowser/pdffhmdngciaglkoonimfcmckehcpafo"
+
+
+class BrowserDialog(QDialog):
+    """Browserkoppeling aan/uit en de gekoppelde browsers."""
+
+    def __init__(self, parent, settings: Settings, other_owner: str | None):
+        super().__init__(parent)
+        self.setWindowTitle(T("Browserkoppeling", "Browser integration"))
+        self.setMinimumWidth(560)
+        self.settings = settings
+        layout = QVBoxLayout(self)
+        layout.addWidget(label(T(
+            "Met de gratis browserextensie <b>KeePassXC-Browser</b> herkent je browser inlogvelden: NVict Pass vult "
+            "ze in en biedt aan nieuwe inloggegevens op te slaan. Werkt in Chrome, Edge, Brave en Firefox.",
+            "With the free browser extension <b>KeePassXC-Browser</b> your browser recognises login fields: NVict Pass "
+            "fills them in and offers to save new login details. Works in Chrome, Edge, Brave and Firefox.")))
+        steps = label(T(
+            "1. Zet hieronder de koppeling aan.<br>"
+            f"2. Installeer de extensie: <a href='{CHROME_STORE}'>Chrome</a> · <a href='{EDGE_STORE}'>Edge</a>.<br>"
+            "3. Klik in de browser op het pictogram van de extensie en kies <b>Verbinden</b>. NVict Pass vraagt "
+            "dan om een naam voor de koppeling.<br>"
+            "NVict Pass moet open en ontgrendeld zijn om in te vullen.",
+            "1. Turn on the integration below.<br>"
+            f"2. Install the extension: <a href='{CHROME_STORE}'>Chrome</a> · <a href='{EDGE_STORE}'>Edge</a>.<br>"
+            "3. In the browser, click the extension icon and choose <b>Connect</b>. NVict Pass then asks for a name "
+            "for the connection.<br>NVict Pass must be open and unlocked to fill in."))
+        layout.addWidget(steps)
+        self.toggle = QCheckBox(T("Browserkoppeling aan", "Browser integration on"))
+        self.toggle.setChecked(settings.browser_integration)
+        layout.addWidget(self.toggle)
+        if other_owner:
+            layout.addWidget(label(T(
+                f"Let op: de koppeling staat nu op een ander programma (waarschijnlijk KeePassXC):<br>{other_owner}<br>"
+                "Aanzetten neemt die koppeling over; KeePassXC zet hem bij het starten weer terug.",
+                f"Note: the integration currently points to another program (probably KeePassXC):<br>{other_owner}<br>"
+                "Turning it on takes it over; KeePassXC sets it back when it starts."), "warning"))
+        packaged = False
+        try:
+            from . import updates
+            packaged = updates.is_packaged()
+        except Exception:
+            pass
+        if packaged:
+            layout.addWidget(label(T(
+                "In de versie uit de Microsoft Store werkt de browserkoppeling mogelijk niet: Windows schermt het register "
+                "van Store-apps af. Gebruik dan de versie van nvict.nl.",
+                "In the Microsoft Store version the browser integration may not work: Windows shields the registry of "
+                "Store apps. Use the version from nvict.nl instead."), "warning"))
+
+        layout.addWidget(label(T("Gekoppelde browsers", "Connected browsers"), "section"))
+        self.list = QListWidget()
+        self.list.setMaximumHeight(140)
+        for db_hash, keys in settings.browser_keys.items():
+            for name in keys:
+                item = QListWidgetItem(name)
+                item.setData(Qt.ItemDataRole.UserRole, (db_hash, name))
+                self.list.addItem(item)
+        if not self.list.count():
+            self.list.addItem(T("(nog geen)", "(none yet)"))
+            self.list.setEnabled(False)
+        layout.addWidget(self.list)
+        remove = QPushButton(T("Koppeling verwijderen", "Remove connection"))
+        remove.clicked.connect(self._remove)
+        layout.addWidget(remove, 0, Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(_buttons(self, T("Opslaan", "Save")))
+
+    def _remove(self):
+        item = self.list.currentItem()
+        data = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if not data:
+            return
+        db_hash, name = data
+        keys = dict(self.settings.browser_keys.get(db_hash, {}))
+        keys.pop(name, None)
+        browser_keys = dict(self.settings.browser_keys)
+        if keys:
+            browser_keys[db_hash] = keys
+        else:
+            browser_keys.pop(db_hash, None)
+        self.settings.browser_keys = browser_keys
+        self.settings.save()
+        self.list.takeItem(self.list.row(item))
+
+    def enabled(self) -> bool:
+        return self.toggle.isChecked()
+
+
+class BrowserAssociateDialog(QDialog):
+    """Bevestiging als een browser wil koppelen."""
+
+    def __init__(self, parent, db_name: str):
+        super().__init__(parent)
+        self.setWindowTitle(T("Browser koppelen", "Connect browser"))
+        self.setMinimumWidth(480)
+        layout = QVBoxLayout(self)
+        layout.addWidget(label(T(
+            f"Een browserextensie wil verbinding maken met de database <b>{db_name}</b>.<br><br>"
+            "Sta dit alleen toe als je zelf net in de extensie KeePassXC-Browser op <b>Verbinden</b> hebt geklikt. "
+            "Na het koppelen kan de browser de inloggegevens van websites opvragen en nieuwe opslaan.",
+            f"A browser extension wants to connect to the database <b>{db_name}</b>.<br><br>"
+            "Only allow this if you just clicked <b>Connect</b> in the KeePassXC-Browser extension yourself. "
+            "After connecting, the browser can request login details for websites and save new ones.")))
+        form = QFormLayout()
+        self.edit = QLineEdit(T("Mijn browser", "My browser"))
+        form.addRow(T("Naam van deze koppeling", "Name of this connection"), self.edit)
+        layout.addLayout(form)
+        layout.addWidget(_buttons(self, T("Toestaan", "Allow")))
+        self.edit.selectAll()
+        self.edit.setFocus()
+
+    def accept(self):
+        if self.edit.text().strip():
+            super().accept()
+
+    def name(self) -> str:
+        return self.edit.text().strip()
 
 
 # ------------------------------------------------------------------ delen tussen apparaten

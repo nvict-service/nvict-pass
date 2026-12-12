@@ -129,6 +129,26 @@ def stylesheet(c: dict) -> str:
     }}
     QToolButton:hover {{ background-color: {c["HOVER"]}; border-color: {c["BORDER"]}; }}
     QToolButton::menu-indicator {{ image: none; width: 0px; }}
+    QTreeWidget {{
+        background-color: {c["CARD"]};
+        border: 1px solid {c["BORDER"]};
+        border-radius: 8px;
+        outline: 0;
+        padding: 4px;
+    }}
+    QTreeWidget::item {{ padding: 5px 4px; border-radius: 5px; }}
+    QTreeWidget::item:hover {{ background-color: {c["HOVER"]}; }}
+    QTreeWidget::item:selected {{ background-color: {c["ACCENT"]}; color: #ffffff; }}
+    QTableView#entries {{ alternate-background-color: {c["BG"]}; }}
+    QFrame#field {{
+        background-color: {c["CARD"]};
+        border: 1px solid {c["BORDER"]};
+        border-radius: 8px;
+    }}
+    QLabel#fieldname {{ color: {c["ACCENT"]}; font-size: 8.5pt; font-weight: 600; }}
+    QLabel#section {{ color: {c["ACCENT"]}; font-weight: 600; margin-top: 6px; }}
+    QLabel#purple {{ color: {c["PURPLE"]}; }}
+    QToolButton#dbbutton {{ font-size: 13pt; font-weight: 600; padding: 4px 8px; }}
     QTableView, QListWidget {{
         background-color: {c["CARD"]};
         border: 1px solid {c["BORDER"]};

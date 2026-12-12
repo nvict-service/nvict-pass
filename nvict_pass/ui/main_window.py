@@ -7,12 +7,18 @@ import ctypes
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QCursor, QIcon
-from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox, QStackedWidget
+import re
+import shutil
+
+from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
+from PySide6.QtGui import QCursor, QDesktopServices, QIcon
+from PySide6.QtWidgets import (
+    QApplication, QFileDialog, QInputDialog, QMainWindow, QMessageBox, QStackedWidget,
+)
 
 from ..core import hello
 from ..core import keyfile as keyfilemod
+from ..core.paths import local_dir
 from ..core.settings import Settings
 from ..core.vault import MasterKeyChangedElsewhere, NotADatabaseError, Vault, VaultError, WrongKeyError, composite_key
 from . import dialogs, updates
@@ -22,6 +28,8 @@ from .pages import StartPage, UnlockPage, VaultPage
 from .resources import resource_path
 from .widgets import ClipboardGuard, run_task
 from .wizard import NewDatabaseWizard
+from ..browser import register as browser_register
+from ..browser.server import BrowserBridge
 
 _ACTIVITY_EVENTS = {
     QEvent.Type.KeyPress, QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.Wheel,
@@ -30,6 +38,18 @@ WM_WTSSESSION_CHANGE = 0x02B1
 WTS_SESSION_LOCK = 0x7
 WM_POWERBROADCAST = 0x0218
 PBT_APMSUSPEND = 0x4
+
+
+def _temp_attachments_dir() -> Path:
+    return local_dir() / "Bijlagen (tijdelijk)"
+
+
+def _clear_temp_attachments() -> None:
+    shutil.rmtree(_temp_attachments_dir(), ignore_errors=True)
+
+
+def _safe_filename(name: str) -> str:
+    return re.sub(r'[\\/:*?"<>|]', "_", name).strip() or "bijlage"
 
 
 class MainWindow(QMainWindow):
@@ -70,6 +90,7 @@ class MainWindow(QMainWindow):
         sp.openRequested.connect(self.open_database)
         sp.recentChosen.connect(self.show_unlock)
         sp.recentForget.connect(self._forget_recent)
+        sp.recentFavorite.connect(self._set_favorite)
 
         up = self.unlock_page
         up.unlockRequested.connect(self._unlock_with_password)
@@ -82,9 +103,11 @@ class MainWindow(QMainWindow):
         vp.addRequested.connect(self.add_entry)
         vp.editRequested.connect(self.edit_entry)
         vp.deleteRequested.connect(self.delete_entry)
-        vp.copyUser.connect(lambda uid: self._copy(uid, "username"))
-        vp.copyPassword.connect(lambda uid: self._copy(uid, "password"))
+        vp.copyField.connect(self._copy)
         vp.openUrl.connect(self._open_url)
+        vp.groupAction.connect(self._group_action)
+        vp.attachmentAction.connect(self._attachment_action)
+        vp.switchRequested.connect(self._switch)
         vp.lockRequested.connect(self.lock)
         vp.generatorRequested.connect(lambda: dialogs.GeneratorDialog(self, clipboard=self.clipboard).exec())
         vp.menuAction.connect(self._menu)
@@ -98,6 +121,10 @@ class MainWindow(QMainWindow):
         QApplication.instance().installEventFilter(self)
 
         run_task(hello.is_available, on_done=self._hello_checked, on_error=lambda _e: self._hello_checked(False))
+
+        self.browser = BrowserBridge(self)
+        if settings.browser_integration:
+            self._start_browser_integration(quiet=True)
 
         first = initial_path
         if not first and settings.recent and Path(settings.recent[0].path).exists():
@@ -138,8 +165,9 @@ class MainWindow(QMainWindow):
             self._hello_auto_tried.add(path)
             QTimer.singleShot(300, self._unlock_with_hello)
 
-    def _show_vault(self, select: str | None = None):
-        self.vault_page.set_entries(self.vault.name, self.vault.entries(), select)
+    def _show_vault(self, select: str | None = None, group: str | None = None):
+        self.vault_page.set_data(self.vault.name, self.current_path or "", self.settings.recent,
+                                 self.vault.groups(), self.vault.entries(), select, group)
         self.stack.setCurrentWidget(self.vault_page)
         self.setWindowTitle(f"NVict Pass — {self.vault.name}")
         self.vault_page.search.setFocus()
@@ -307,6 +335,7 @@ class MainWindow(QMainWindow):
         self.autolock_timer.stop()
         self.refresh_timer.stop()
         self.clipboard.clear()
+        _clear_temp_attachments()
         if self.vault:
             self.vault.lock()
             self.vault = None
@@ -373,6 +402,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self.clipboard.clear()
+        _clear_temp_attachments()
         if self.vault:
             self.vault.lock()
             self.vault = None
@@ -422,38 +452,41 @@ class MainWindow(QMainWindow):
     def add_entry(self):
         if not self.vault:
             return
-        dialog = dialogs.EntryDialog(self, clipboard=self.clipboard)
+        dialog = dialogs.EntryDialog(self, clipboard=self.clipboard, groups=self.vault.groups(),
+                                     group=self.vault_page.current_group())
         if not dialog.exec():
             return
-        title, user, pw, url = dialog.values()
+        v = dialog.values()
 
         def done(uid):
-            self._show_vault(uid)
+            self._show_vault(uid, v["group"])
             self._saved_message()
 
-        self._run(self.vault.add, title, user, pw, url, on_done=done, busy_text=T("Opslaan…", "Saving…"))
+        self._run(self.vault.add, v["title"], v["username"], v["password"], v["url"], v["notes"], v["fields"], v["group"],
+                  on_done=done, busy_text=T("Opslaan…", "Saving…"))
 
     def edit_entry(self, uid: str):
-        if not self.vault or self._busy:
+        if not self.vault or self._busy or not uid:
             return
         try:
             entry = self.vault.get(uid)
         except VaultError as exc:
             self._show_error(exc)
             return
-        dialog = dialogs.EntryDialog(self, entry, clipboard=self.clipboard)
+        dialog = dialogs.EntryDialog(self, entry, clipboard=self.clipboard, groups=self.vault.groups())
         if not dialog.exec():
             return
-        title, user, pw, url = dialog.values()
+        v = dialog.values()
 
         def done(_):
             self._show_vault(uid)
             self._saved_message()
 
-        self._run(self.vault.update, uid, title, user, pw, url, on_done=done, busy_text=T("Opslaan…", "Saving…"))
+        self._run(self.vault.update, uid, v["title"], v["username"], v["password"], v["url"], v["notes"], v["fields"],
+                  v["group"], on_done=done, busy_text=T("Opslaan…", "Saving…"))
 
     def delete_entry(self, uid: str):
-        if not self.vault or self._busy:
+        if not self.vault or self._busy or not uid:
             return
         entry = self.vault.get(uid)
         answer = QMessageBox.question(
@@ -467,20 +500,124 @@ class MainWindow(QMainWindow):
                   busy_text=T("Opslaan…", "Saving…"))
 
     def _copy(self, uid: str, field: str):
-        if not self.vault:
+        if not self.vault or not uid:
             return
         entry = self.vault.get(uid)
-        value = entry.password if field == "password" else entry.username
+        names = {"username": T("Gebruikersnaam", "Username"), "password": T("Wachtwoord", "Password"),
+                 "url": T("Website", "Website"), "notes": T("Notities", "Notes")}
+        if field in names:
+            value = {"username": entry.username, "password": entry.password, "url": entry.url, "notes": entry.notes}[field]
+            what, secret = names[field], field == "password"
+        else:
+            custom = next((f for f in entry.fields if f.name == field), None)
+            value, what, secret = (custom.value, custom.name, custom.protected) if custom else ("", field, False)
         if not value:
             self.statusBar().showMessage(T("Dit veld is leeg.", "This field is empty."), 3000)
             return
-        seconds = self.clipboard.copy(value, secret=True)
-        what = T("Wachtwoord", "Password") if field == "password" else T("Gebruikersnaam", "Username")
-        if seconds:
+        seconds = self.clipboard.copy(value, secret=secret)
+        if seconds and secret:
             self.statusBar().showMessage(T(f"{what} gekopieerd. Het klembord wordt over {seconds} seconden gewist.",
                                            f"{what} copied. The clipboard will be cleared in {seconds} seconds."), seconds * 1000)
         else:
             self.statusBar().showMessage(T(f"{what} gekopieerd.", f"{what} copied."), 3000)
+
+    # ------------------------------------------------------------------ groepen
+
+    def _group_action(self, action: str, uid: str):
+        if not self.vault or self._busy:
+            return
+        groups = self.vault.groups()
+        group = next((g for g in groups if g.uuid == uid), None)
+        if action == "new":
+            parent_name = group.name if group and group.parent else T("Alles", "All")
+            name, ok = QInputDialog.getText(self, T("Nieuwe groep", "New group"),
+                                            T(f"Naam van de nieuwe groep in '{parent_name}':", f"Name of the new group in '{parent_name}':"))
+            if ok and name.strip():
+                self._run(self.vault.add_group, uid or None, name.strip(),
+                          on_done=lambda new_uid: (self._show_vault(group=new_uid), self._saved_message()),
+                          busy_text=T("Opslaan…", "Saving…"))
+        elif action == "rename" and group:
+            name, ok = QInputDialog.getText(self, T("Naam wijzigen", "Rename"), T("Nieuwe naam:", "New name:"), text=group.name)
+            if ok and name.strip() and name.strip() != group.name:
+                self._run(self.vault.rename_group, uid, name.strip(),
+                          on_done=lambda _: (self._show_vault(), self._saved_message()), busy_text=T("Opslaan…", "Saving…"))
+        elif action == "move" and group:
+            dialog = dialogs.GroupPickDialog(self, T(f"'{group.name}' verplaatsen naar", f"Move '{group.name}' to"), groups, exclude=uid)
+            if dialog.exec() and dialog.chosen():
+                self._run(self.vault.move_group, uid, dialog.chosen(),
+                          on_done=lambda _: (self._show_vault(group=uid), self._saved_message()), busy_text=T("Opslaan…", "Saving…"))
+        elif action == "delete" and group:
+            answer = QMessageBox.question(
+                self, T("Groep verwijderen", "Delete group"),
+                T(f"Groep '{group.name}' verwijderen? Dit geldt ook op je andere apparaten.",
+                  f"Delete group '{group.name}'? This also applies to your other devices."))
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+
+            def done(ok):
+                self._show_vault(group=group.parent)
+                if ok:
+                    self._saved_message()
+                else:
+                    QMessageBox.information(self, "NVict Pass", T(
+                        "Alleen een lege groep kan worden verwijderd. Verplaats of verwijder eerst wat erin staat.",
+                        "Only an empty group can be deleted. Move or delete its contents first."))
+
+            self._run(self.vault.delete_group, uid, on_done=done, busy_text=T("Opslaan…", "Saving…"))
+
+    # ------------------------------------------------------------------ bijlagen
+
+    def _attachment_action(self, action: str, uid: str, attachment_id: int):
+        if not self.vault or self._busy or not uid:
+            return
+        if action == "add":
+            path, _ = QFileDialog.getOpenFileName(self, T("Bijlage toevoegen", "Add attachment"))
+            if not path:
+                return
+            try:
+                data = Path(path).read_bytes()
+            except OSError as exc:
+                QMessageBox.critical(self, "NVict Pass", str(exc))
+                return
+            if len(data) > 20 * 1024 * 1024:
+                QMessageBox.warning(self, "NVict Pass", T(
+                    "Dit bestand is groter dan 20 MB. Grote bijlagen maken de database traag om te synchroniseren.",
+                    "This file is larger than 20 MB. Large attachments make the database slow to sync."))
+                return
+            self._run(self.vault.add_attachment, uid, Path(path).name, data,
+                      on_done=lambda _: (self._show_vault(uid), self._saved_message()), busy_text=T("Opslaan…", "Saving…"))
+            return
+        try:
+            name, data = self.vault.attachment(uid, attachment_id)
+        except VaultError as exc:
+            self._show_error(exc)
+            return
+        if action == "open":
+            folder = _temp_attachments_dir() / uid
+            folder.mkdir(parents=True, exist_ok=True)
+            target = folder / _safe_filename(name)
+            try:
+                target.write_bytes(data)
+            except OSError as exc:
+                QMessageBox.critical(self, "NVict Pass", str(exc))
+                return
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+            self.statusBar().showMessage(T("De tijdelijke kopie wordt gewist bij het vergrendelen.",
+                                           "The temporary copy is deleted when locking."), 6000)
+        elif action == "save":
+            path, _ = QFileDialog.getSaveFileName(self, T("Bijlage opslaan", "Save attachment"), name)
+            if path:
+                try:
+                    Path(path).write_bytes(data)
+                    self.statusBar().showMessage(T("Bijlage opgeslagen.", "Attachment saved."), 4000)
+                except OSError as exc:
+                    QMessageBox.critical(self, "NVict Pass", str(exc))
+        elif action == "delete":
+            answer = QMessageBox.question(self, T("Bijlage verwijderen", "Delete attachment"),
+                                          T(f"Bijlage '{name}' verwijderen?", f"Delete attachment '{name}'?"))
+            if answer == QMessageBox.StandardButton.Yes:
+                self._run(self.vault.delete_attachment, uid, attachment_id,
+                          on_done=lambda _: (self._show_vault(uid), self._saved_message()), busy_text=T("Opslaan…", "Saving…"))
 
     def _open_url(self, uid: str):
         if not self.vault:
@@ -528,6 +665,38 @@ class MainWindow(QMainWindow):
         hello.forget(path)
         self.start_page.set_recent(self.settings.recent)
 
+    def _set_favorite(self, path: str, favorite: bool):
+        self.settings.set_favorite(path, favorite)
+        self.start_page.set_recent(self.settings.recent)
+
+    def _switch(self, target: str):
+        """Naar een andere database: de open database wordt eerst vergrendeld."""
+        if self._busy:
+            return
+        if target == "open":
+            path, _ = QFileDialog.getOpenFileName(self, T("Database openen", "Open database"), "",
+                                                  T("KeePass-database (*.kdbx);;Alle bestanden (*)",
+                                                    "KeePass database (*.kdbx);;All files (*)"))
+            if not path:
+                return
+            target = path
+        self._close_vault()
+        if target == "new":
+            self.show_start()
+            self.new_database()
+        else:
+            self.show_unlock(target)
+
+    def _close_vault(self):
+        self.autolock_timer.stop()
+        self.refresh_timer.stop()
+        self.clipboard.clear()
+        _clear_temp_attachments()
+        if self.vault:
+            self.vault.lock()
+            self.vault = None
+        self.vault_page.clear()
+
     # ------------------------------------------------------------------ menu
 
     def _menu(self, key: str):
@@ -538,6 +707,8 @@ class MainWindow(QMainWindow):
             dialogs.AboutDialog(self).exec()
         elif key == "updates":
             updates.check(self, silent=False, before_install=self._prepare_exit)
+        elif key == "browser":
+            self._browser_settings()
         elif not self.vault:
             return
         elif key == "sheet":
@@ -550,6 +721,13 @@ class MainWindow(QMainWindow):
             self._change_master()
         elif key == "hello":
             self._hello_settings()
+        elif key == "favorite":
+            recent = self.settings.find_recent(self.current_path)
+            favorite = not (recent and recent.favorite)
+            self.settings.set_favorite(self.current_path, favorite)
+            self._show_vault(self.vault_page.selected_uuid())
+            self.statusBar().showMessage(T("Staat nu als favoriet op het beginscherm.", "Now a favourite on the start screen.")
+                                         if favorite else T("Geen favoriet meer.", "No longer a favourite."), 4000)
 
     def _share(self):
         dialog = dialogs.ShareDialog(self, Path(self.current_path))
@@ -604,6 +782,58 @@ class MainWindow(QMainWindow):
                 self._enroll_hello()
 
         self._run(self.vault.change_master_key, new_composite, on_done=done, busy_text=T("Opslaan…", "Saving…"))
+
+    # ------------------------------------------------------------------ browserkoppeling
+
+    def bring_to_front(self):
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def ask_browser_association(self, db_name: str) -> str | None:
+        """Bevestiging voor een nieuwe browserkoppeling; geeft de naam terug of None."""
+        self.bring_to_front()
+        dialog = dialogs.BrowserAssociateDialog(self, db_name)
+        return dialog.name() if dialog.exec() else None
+
+    def run_for_browser(self, fn, *args, on_done=None, on_error=None):
+        self._run(fn, *args, on_done=on_done, on_error=on_error, busy_text=T("Opslaan…", "Saving…"))
+
+    def after_browser_save(self):
+        if self.vault and not self.vault.locked:
+            self._show_vault(self.vault_page.selected_uuid())
+            self.statusBar().showMessage(T("Opgeslagen vanuit de browser.", "Saved from the browser."), 5000)
+
+    def _start_browser_integration(self, quiet: bool = False) -> bool:
+        try:
+            browser_register.register()
+        except OSError as exc:
+            if not quiet:
+                QMessageBox.warning(self, "NVict Pass", str(exc))
+            return False
+        if not self.browser.server.start():
+            if not quiet:
+                QMessageBox.warning(self, "NVict Pass", T(
+                    "De browserkoppeling kon niet starten. Draait NVict Pass al in een ander venster?",
+                    "The browser integration could not start. Is NVict Pass already running in another window?"))
+            return False
+        return True
+
+    def _browser_settings(self):
+        dialog = dialogs.BrowserDialog(self, self.settings, browser_register.other_owner())
+        if not dialog.exec():
+            return
+        if dialog.enabled():
+            if self._start_browser_integration():
+                self.settings.browser_integration = True
+                self.statusBar().showMessage(T("Browserkoppeling staat aan.", "Browser integration is on."), 5000)
+        else:
+            self.browser.server.stop()
+            browser_register.unregister()
+            self.settings.browser_integration = False
+        self.settings.save()
 
     def _hello_settings(self):
         if not self.hello_available:
