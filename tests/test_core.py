@@ -152,6 +152,8 @@ def test_merge_deletion_travels(tmp_path):
     keep = pc.add("Blijft", "", "", "")
     gone = pc.add("Weg", "", "", "")
     phone = Vault.open(path, composite_key(PW))
+    import time
+    time.sleep(1.1)  # KDBX-tijden zijn in hele seconden: de verplaatsing naar de prullenbak moet nieuwer zijn
     pc.delete(gone)
     phone.update(keep, "Blijft", "", "nieuw", "")
     final = Vault.open(path, composite_key(PW))
