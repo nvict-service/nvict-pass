@@ -15,3 +15,5 @@ android/app/build/
 android/local.properties
 android/.idea/
 *.jks
+!android/app/src/test/resources/*.kdbx
+!android/app/src/test/resources/*.keyx
