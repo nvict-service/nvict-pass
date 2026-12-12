@@ -14,8 +14,9 @@ Android-app in één repo. Gestart 12-12-2026.
 
 - `nvict-service/nvict-pass`, branch `main`, GPL-3.0. Blijft voorlopig **privé** (besluit Neil 12-12-2026). Geen
   SignPath of eigen certificaat: ondertekenen gebeurt alleen door de Microsoft Store (MSIX) en later Google Play
-  (Play App Signing). Toch staat er **geen** keystore of wachtwoord in de repo, alleen in GitHub-secrets, zodat de
-  repo later publiek kan zonder sleutel te lekken.
+  (Play App Signing). De Android-keystore (upload-key) staat, zoals bij NVict Auth, in `signing/nvict-pass.jks` met het
+  wachtwoord in `android.yml` (keuze Neil 12-12-2026). **Wordt de repo publiek, haal dan eerst de keystore en het
+  wachtwoord eruit** en zet ze als secrets `KEYSTORE_BASE64`/`KEYSTORE_PASSWORD` (die gaan nu al voor).
 - `nvict_pass/core` (database, samenvoegen, sleutelbestand, generator, Windows Hello via pywinrt + DPAPI, cloudmappen),
   `nvict_pass/ui` (PySide6), `tests/`, `android/` (Kotlin/Compose + kotpass), `msix/`, `legal/`, `web/`.
 
@@ -34,9 +35,9 @@ Android-app in één repo. Gestart 12-12-2026.
 
 ## Android
 
-- `.github/workflows/android.yml`, alleen bij wijzigingen in `android/`: tests, APK + AAB. Met de secrets
-  `KEYSTORE_BASE64`/`KEYSTORE_PASSWORD` (alias `nvict-pass`) release `android-v1.0.<run>`, anders testversie
-  `android-test-1.0.<run>` (debug). Met `PLAY_SERVICE_ACCOUNT_JSON` gaat de AAB naar de interne test van Google Play.
+- `.github/workflows/android.yml`, alleen bij wijzigingen in `android/`: tests, APK + AAB, ondertekend met
+  `signing/nvict-pass.jks` (alias `nvict-pass`) → release `android-v1.0.<run>`. (Testversies 1.0.2/1.0.3 waren
+  debug-ondertekend; die eerst verwijderen.) Met `PLAY_SERVICE_ACCOUNT_JSON` gaat de AAB naar de interne test van Google Play.
   Details: `android/LEESMIJ.md`, Play-teksten: `android/distribution/play-store/PLAY-STORE.md`.
 - `androidx.fragment` 1.8.5 expliciet: zonder dat crasht de app bij de bestandskiezer (biometric 1.1.0 trekt
   fragment 1.2.5 mee; "Can only use lower 16 bits for requestCode"). Gemeld door Neil 12-12-2026 in testversie 1.0.2.
@@ -54,5 +55,5 @@ Android-app in één repo. Gestart 12-12-2026.
 
 - Windows-programma: tests en testbuild in GitHub Actions slagen; nog niet via `_nvict_build` op Neils pc gebouwd.
 - Android: testversie 1.0.2 crashte bij Database openen; opgelost (fragment). Niet op een toestel getest.
-- Nog te doen door Neil: keystore-secrets zetten, naam reserveren in Partner Center,
+- Nog te doen door Neil: keystore ook op de NAS bewaren, naam reserveren in Partner Center,
   Play Console-app aanmaken, schermafbeeldingen, productpagina op nvict.nl.

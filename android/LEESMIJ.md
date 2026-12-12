@@ -26,21 +26,20 @@ Elke push naar `main` die iets in `android/` wijzigt, bouwt via GitHub Actions (
   `NVictPass-1.0.<buildnummer>.apk`) — voor de download op nvict.nl en om direct te installeren;
 - een **AAB** die, als de Play-secret aanwezig is, automatisch naar de **interne test** van Google Play gaat.
 
-Zonder keystore-secret maakt de workflow een testversie (debug-ondertekend, release `android-test-1.0.<nummer>`).
+De APK en AAB worden ondertekend met `signing/nvict-pass.jks` (alias `nvict-pass`; wachtwoord in de workflow), net als
+bij NVict Auth. Dat kan alleen zolang de repo **privé** is. Wordt hij publiek: eerst de keystore en het wachtwoord uit
+de repo halen en als secrets `KEYSTORE_BASE64` en `KEYSTORE_PASSWORD` zetten (die gaan nu al voor).
 Wijzigingen in `*.md` of in `distribution/play-store/` geven geen nieuwe build.
 
 De tag begint met `android-` omdat de Windows-versie in dezelfde repo releases `v<versie>` krijgt (via `_nvict_build`).
 
-### GitHub-secrets (Settings > Secrets and variables > Actions)
+### GitHub-secret (Settings > Secrets and variables > Actions)
 | Secret | Inhoud |
 |---|---|
-| `KEYSTORE_BASE64` | De release-keystore `nvict-pass.jks`, base64-gecodeerd |
-| `KEYSTORE_PASSWORD` | Wachtwoord van de keystore (alias `nvict-pass`) |
 | `PLAY_SERVICE_ACCOUNT_JSON` | JSON-sleutel van het serviceaccount voor de Play Console (hetzelfde als bij NVict Reader) |
 
-Bewaar `nvict-pass.jks` en het wachtwoord veilig (NAS en wachtwoordkluis). Dit is ook de **upload-key** voor Google
+Bewaar `nvict-pass.jks` en het wachtwoord ook op de NAS en in de wachtwoordkluis. Dit is de **upload-key** voor Google
 Play: zonder deze keystore kun je geen nieuwe versies uploaden en geen updates over de geïnstalleerde app heen zetten.
-De keystore staat **niet** in de repo, zodat die later publiek kan.
 
 ## Google Play: eenmalige stappen
 Het ontwikkelaarsaccount (organisatie NVict Service) en het serviceaccount zijn dezelfde als voor NVict Reader; die
