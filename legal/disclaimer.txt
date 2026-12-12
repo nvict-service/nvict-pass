@@ -1,0 +1,23 @@
+﻿Disclaimer NVict Pass
+
+NVict Pass is met zorg gemaakt om uw wachtwoorden veilig te bewaren. Lees deze tekst goed door voordat u het programma gebruikt.
+
+Gebruik op eigen risico
+Het gebruik van deze software is geheel op eigen risico. Er kan altijd iets misgaan, bijvoorbeeld door een defect apparaat, een fout in Windows, Android of een clouddienst, of doordat een bestand tegelijk op twee plekken wordt gewijzigd.
+
+Bewaar uw hoofdwachtwoord goed
+Uw wachtwoorden zijn alleen te openen met uw hoofdwachtwoord (en, als u dat gebruikt, uw sleutelbestand). Niemand kan een vergeten hoofdwachtwoord of een verloren sleutelbestand herstellen, ook NVict Service Sluis niet. Vul daarom het noodblad in en bewaar het op een veilige plek.
+
+Geen aansprakelijkheid
+NVict Service Sluis is niet aansprakelijk voor schade die ontstaat door het gebruik van deze software. Dat geldt onder meer voor verlies van gegevens, wachtwoorden die niet meer te openen zijn, misbruik van uw gegevens door anderen, kosten voor herstel en gevolgschade. Dit geldt niet als de schade het gevolg is van opzet of grove nalatigheid van NVict Service Sluis.
+
+Maak een back-up
+Bewaar af en toe een kopie van uw database op een andere plek, bijvoorbeeld op een usb-stick of uw NAS. Een database die alleen in één cloudmap staat, kan door een fout in die dienst verloren gaan.
+
+Geen garantie
+De software wordt geleverd zoals hij is, zonder enige garantie. Er is geen garantie dat het programma foutloos werkt of dat het geschikt is voor uw situatie.
+
+Twijfelt u?
+Weet u niet zeker of u een onderdeel moet gebruiken? Doe het dan niet. De software is gratis en wordt zonder ondersteuning geleverd.
+
+Door op "Ik ga akkoord" te klikken, of door de software te installeren of te gebruiken, gaat u akkoord met deze disclaimer.

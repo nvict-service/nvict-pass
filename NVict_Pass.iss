@@ -35,6 +35,8 @@ PrivilegesRequiredOverridesAllowed=dialog
 UsedUserAreasWarning=no
 
 SetupIconFile=favicon.ico
+; Disclaimer: de gebruiker moet akkoord geven voordat de installatie start.
+LicenseFile=legal\disclaimer.txt
 UninstallDisplayIcon={app}\favicon.ico
 
 VersionInfoVersion={#MyAppVersion}.0

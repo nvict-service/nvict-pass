@@ -9,7 +9,8 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout,
-    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton, QSlider, QSpinBox, QVBoxLayout,
+    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton, QSlider, QSpinBox, QTextBrowser,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -489,14 +490,77 @@ class AboutDialog(QDialog):
             "Eenvoudige, veilige wachtwoordkluis.<br>Bestandsformaat: KeePass (KDBX 4), AES-256 met Argon2id.<br>"
             "Open source onder de GPL-3.0-licentie.<br><br>"
             "<a href='https://www.nvict.nl/software/NVict_Pass/'>www.nvict.nl</a> &middot; "
-            "<a href='https://github.com/nvict-service/nvict-pass'>broncode</a>",
+            "<a href='https://github.com/nvict-service/nvict-pass'>broncode</a><br>"
+            "<a href='legal:privacy'>Privacyverklaring</a> &middot; <a href='legal:disclaimer'>Disclaimer</a>",
             "Simple, secure password vault.<br>File format: KeePass (KDBX 4), AES-256 with Argon2id.<br>"
             "Open source under the GPL-3.0 licence.<br><br>"
             "<a href='https://www.nvict.nl/software/NVict_Pass/'>www.nvict.nl</a> &middot; "
-            "<a href='https://github.com/nvict-service/nvict-pass'>source code</a>"))
+            "<a href='https://github.com/nvict-service/nvict-pass'>source code</a><br>"
+            "<a href='legal:privacy'>Privacy statement</a> &middot; <a href='legal:disclaimer'>Disclaimer</a>"))
+        text.setOpenExternalLinks(False)
+        text.linkActivated.connect(self._link)
         text.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(text)
         layout.addWidget(label(version.APP_COPYRIGHT, "muted"))
+        close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        close.rejected.connect(self.reject)
+        layout.addWidget(close)
+
+    def _link(self, url: str) -> None:
+        if url.startswith("legal:"):
+            LegalDialog(url.split(":", 1)[1], self).exec()
+        else:
+            open_url(url)
+
+
+def _legal_is_heading(line: str) -> bool:
+    # Zelfde regel als web/make_pages.py
+    return len(line) <= 40 and not line.endswith((".", ":")) and not line.startswith("- ")
+
+
+def legal_html(name: str) -> tuple[str, str]:
+    """Titel en HTML van legal/<name>.txt (privacy of disclaimer); dezelfde tekst als op de website."""
+    from html import escape
+    try:
+        text = resource_path(f"legal/{name}.txt").read_text(encoding="utf-8-sig")
+    except OSError:
+        return name, ""
+    lines = [line.strip() for line in text.splitlines()]
+    parts, in_list = [], False
+    for line in lines[1:]:
+        if not line:
+            continue
+        if line.startswith("- "):
+            if not in_list:
+                parts.append("<ul>")
+                in_list = True
+            parts.append(f"<li>{escape(line[2:])}</li>")
+            continue
+        if in_list:
+            parts.append("</ul>")
+            in_list = False
+        if _legal_is_heading(line):
+            parts.append(f"<h3>{escape(line)}</h3>")
+        else:
+            parts.append(f"<p>{escape(line)}</p>")
+    if in_list:
+        parts.append("</ul>")
+    return lines[0], "".join(parts)
+
+
+class LegalDialog(QDialog):
+    """Privacyverklaring of disclaimer (alleen in het Nederlands, zoals bij de andere NVict-programma's)."""
+
+    def __init__(self, name: str, parent=None):
+        super().__init__(parent)
+        title, body = legal_html(name)
+        self.setWindowTitle(title)
+        self.resize(620, 560)
+        layout = QVBoxLayout(self)
+        view = QTextBrowser()
+        view.setOpenExternalLinks(True)
+        view.setHtml(body)
+        layout.addWidget(view)
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         close.rejected.connect(self.reject)
         layout.addWidget(close)

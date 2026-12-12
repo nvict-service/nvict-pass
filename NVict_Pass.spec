@@ -6,6 +6,7 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules
 datas = [
     ('favicon.ico', '.'),
     ('logo.png', '.'),
+    ('legal/*.txt', 'legal'),
 ]
 binaries = []
 hiddenimports = ['version'] + collect_submodules('nvict_pass')

@@ -788,6 +788,15 @@ private fun SettingsScreen(vm: MainViewModel) {
             Text(T("Open source (GPL-3.0). KeePass-formaat (KDBX 4). www.nvict.nl",
                 "Open source (GPL-3.0). KeePass format (KDBX 4). www.nvict.nl"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val context = LocalContext.current
+            Row {
+                TextButton(onClick = { openUrl(context, LEGAL_URL + "privacy.html") }) {
+                    Text(T("Privacyverklaring", "Privacy statement"))
+                }
+                TextButton(onClick = { openUrl(context, LEGAL_URL + "disclaimer.html") }) { Text("Disclaimer") }
+            }
         }
     }
 }
+
+private const val LEGAL_URL = "https://www.nvict.nl/software/NVict_Pass/"

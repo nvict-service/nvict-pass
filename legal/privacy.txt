@@ -1,0 +1,27 @@
+﻿Privacyverklaring NVict Pass
+
+Deze privacyverklaring gaat over NVict Pass van NVict Service Sluis: het programma voor Windows en de app voor Android. Hierin leest u welke gegevens NVict Pass gebruikt en waarvoor.
+
+Wij verzamelen geen persoonsgegevens
+NVict Pass verzamelt geen persoonsgegevens en stuurt geen gegevens over u, uw apparaat of uw wachtwoorden naar NVict Service Sluis. Er is geen account nodig. NVict Pass gebruikt geen advertenties, geen tracking en geen analysediensten.
+
+Uw wachtwoorden blijven bij u
+Uw wachtwoorden staan in een databasebestand dat u zelf kiest. Dat bestand is versleuteld met AES-256 en is alleen te openen met uw hoofdwachtwoord (en eventueel uw sleutelbestand). NVict Service Sluis kan uw wachtwoorden niet lezen en kan een vergeten hoofdwachtwoord niet herstellen.
+
+Delen tussen apparaten
+Zet u de database in een map van OneDrive, Google Drive, Dropbox, Synology Drive, Nextcloud of op een netwerkmap, dan zorgt die dienst voor het kopiëren naar uw andere apparaten. NVict Pass maakt daarvoor zelf geen verbinding met die dienst. Het bestand gaat alleen versleuteld mee; voor de dienst zelf gelden de voorwaarden van die aanbieder.
+
+Verbindingen met internet
+Het programma voor Windows maakt alleen verbinding met internet om te zoeken naar een nieuwe versie. Het haalt dan een klein bestand op van www.nvict.nl. Daarbij wordt niets over u meegestuurd. De versie uit de Microsoft Store zoekt niet zelf: die werkt de Store bij. De app voor Android heeft geen toegang tot internet.
+
+Wat NVict Pass op uw apparaat bewaart
+- Instellingen en de lijst met recent geopende databases (de plek van het bestand, niet de inhoud).
+- De laatste 5 versies van elke database als reservekopie, net zo versleuteld als de database zelf.
+- Als u ontgrendelen met Windows Hello of uw vingerafdruk aanzet: uw hoofdwachtwoord, versleuteld met een sleutel die alleen na Windows Hello of uw vingerafdruk te gebruiken is. Na het ingestelde aantal dagen wordt dit gewist en vraagt NVict Pass weer uw hoofdwachtwoord.
+Op Windows staat dit in de mappen %APPDATA%\NVict Pass en %LOCALAPPDATA%\NVict Pass, op Android in de eigen opslag van de app. Deze gegevens verlaten uw apparaat niet.
+
+Klembord en schermafbeeldingen
+Een gekopieerd wachtwoord wordt na de ingestelde tijd (standaard 30 seconden) van het klembord gewist. Op Android zijn schermafbeeldingen van de app geblokkeerd.
+
+Contact
+Heeft u vragen over deze privacyverklaring? Neem dan contact op met NVict Service Sluis via www.nvict.nl.
