@@ -113,6 +113,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
+import nl.nvict.pass.data.Look
 
 internal const val KDBX_MIME = "application/octet-stream"
 
@@ -328,7 +329,8 @@ private fun DatabaseCard(vm: MainViewModel, item: RecentDatabase) {
 @Composable
 private fun UnlockScreen(vm: MainViewModel, state: UiState, uri: String) {
     val context = LocalContext.current
-    var password by rememberSaveable(uri) { mutableStateOf("") }
+    // Gewoon remember (niet in de opgeslagen schermstatus) en na elke poging gewist
+    var password by remember(uri) { mutableStateOf("") }
     var restoring by remember { mutableStateOf(false) }
     val keyfileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
         picked?.let(vm::keyfileChosen)
@@ -361,7 +363,7 @@ private fun UnlockScreen(vm: MainViewModel, state: UiState, uri: String) {
             Text(T("of met je hoofdwachtwoord:", "or with your master password:"), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         PasswordField(password, { password = it }, T("Hoofdwachtwoord", "Master password"),
-            onDone = { vm.unlockWithPassword(password) })
+            onDone = { vm.unlockWithPassword(password); password = "" })
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Key, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(8.dp))
@@ -391,7 +393,7 @@ private fun UnlockScreen(vm: MainViewModel, state: UiState, uri: String) {
         ErrorText(state.error)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             OutlinedButton(onClick = vm::showStart) { Text(T("Terug", "Back")) }
-            Button(onClick = { vm.unlockWithPassword(password) }, enabled = !state.busy) { Text(T("Ontgrendelen", "Unlock")) }
+            Button(onClick = { vm.unlockWithPassword(password); password = "" }, enabled = !state.busy) { Text(T("Ontgrendelen", "Unlock")) }
         }
     }
     if (restoring) RestoreKeyDialog(vm, name) { restoring = false }
@@ -695,6 +697,25 @@ private fun SettingsScreen(vm: MainViewModel, state: UiState) {
                     }
                     vm.prefs.biometricDays = days
                 })
+            }
+            val look by Look.state.collectAsState()
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text(T("Schermafbeeldingen en schermopnames toestaan", "Allow screenshots and screen recording"))
+                    Text(T("Uit: niemand kan het scherm van NVict Pass vastleggen, ook geen andere apps, en in de lijst met recente apps blijft het leeg.",
+                        "Off: nobody can capture the NVict Pass screen, not even other apps, and it stays blank in the recent apps list."),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = look.allowScreenshots, onCheckedChange = { allow -> Look.update { copy(allowScreenshots = allow) } })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text(T("Scherm aan houden bij een getoond wachtwoord", "Keep the screen on while a password is shown"))
+                    Text(T("Handig om een wachtwoord over te typen op een ander apparaat.",
+                        "Handy for typing a password on another device."),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = look.keepScreenOn, onCheckedChange = { on -> Look.update { copy(keepScreenOn = on) } })
             }
             if (days > 0) {
                 Text(T("Hoofdwachtwoord vragen na ", "Ask master password after ") + days + T(" dagen", " days"))

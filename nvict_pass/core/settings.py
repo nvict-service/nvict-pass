@@ -34,6 +34,8 @@ class Settings:
     #: laatst gebruikt (gekopieerd, geopend) per item-UUID, alleen op deze pc: {uuid: unix-tijd}
     used_at: dict = field(default_factory=dict)
     auto_backup_dir: str = ""    # map voor de automatische back-up; leeg = uit
+    allow_screenshots: bool = False  # vensters zichtbaar in schermafbeeldingen/-opnames en bij schermdelen
+    keep_screen_on: bool = True  # scherm aan houden zolang er een wachtwoord getoond wordt
     autolock_minutes: int = 5    # 0 = nooit
     clipboard_seconds: int = 30
     hello_days: int = 7          # 0 = nooit meer om het hoofdwachtwoord vragen

@@ -29,7 +29,8 @@ def set_look(settings, loader: Callable[[str], bytes | None] | None = None) -> N
     """Neemt de keuzes uit de instellingen over; ``loader`` geeft de afbeelding van een eigen pictogram."""
     global _loader
     _state.update(density=settings.density, details=settings.list_details, icons=settings.icon_style,
-                  favorites_top=settings.favorites_top, readable=settings.readable_passwords)
+                  favorites_top=settings.favorites_top, readable=settings.readable_passwords,
+                  keep_screen_on=settings.keep_screen_on)
     _loader = loader
     _cache.clear()
 
@@ -52,6 +53,12 @@ def favorites_top() -> bool:
 
 def readable() -> bool:
     return bool(_state["readable"])
+
+
+def password_shown(on: bool) -> None:
+    """Een wachtwoord wordt getoond of weer verborgen: zo nodig het scherm aan houden."""
+    from . import winutil
+    winutil.keep_display_on(on and bool(_state.get("keep_screen_on", True)))
 
 
 def readable_html(password: str) -> str:

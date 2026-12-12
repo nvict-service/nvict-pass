@@ -23,6 +23,10 @@ data class Appearance(
     val favoritesTop: Boolean = true,
     /** Wachtwoord met gekleurde cijfers en tekens in een vaste letterbreedte. */
     val readable: Boolean = true,
+    /** Schermafbeeldingen en schermopnames toestaan (standaard geblokkeerd, ook geen voorbeeld bij recente apps). */
+    val allowScreenshots: Boolean = false,
+    /** Scherm aan houden zolang er een wachtwoord getoond wordt. */
+    val keepScreenOn: Boolean = true,
 ) {
     val fontScale: Float get() = when (textSize) {
         "small" -> 0.9f

@@ -668,6 +668,7 @@ private fun FieldCard(
         Row(Modifier.padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                if (secret && visible) KeepScreenOnWhileShown()
                 Text(
                     when {
                         !visible -> AnnotatedString("•".repeat(value.length.coerceIn(8, 16)))

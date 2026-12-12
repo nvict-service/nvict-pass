@@ -52,6 +52,8 @@ class Prefs(context: Context) {
             sort = prefs.getString("look_sort", null) ?: "name",
             favoritesTop = prefs.getBoolean("look_favorites_top", true),
             readable = prefs.getBoolean("look_readable", true),
+            allowScreenshots = prefs.getBoolean("allow_screenshots", false),
+            keepScreenOn = prefs.getBoolean("keep_screen_on", true),
         )
         set(value) = prefs.edit()
             .putString("look_theme", value.theme)
@@ -63,6 +65,8 @@ class Prefs(context: Context) {
             .putString("look_sort", value.sort)
             .putBoolean("look_favorites_top", value.favoritesTop)
             .putBoolean("look_readable", value.readable)
+            .putBoolean("allow_screenshots", value.allowScreenshots)
+            .putBoolean("keep_screen_on", value.keepScreenOn)
             .apply()
 
     /** Map (SAF-boom) voor de automatische back-up; leeg = uit. */

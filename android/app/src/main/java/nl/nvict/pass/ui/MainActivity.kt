@@ -25,8 +25,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Geen schermafbeeldingen en geen voorbeeld in de lijst met recente apps
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        // Geen schermafbeeldingen en geen voorbeeld in de lijst met recente apps (tenzij toegestaan in Instellingen)
+        followScreenCapture()
         enableEdgeToEdge()
         viewModel.biometricPrompt = ::showBiometric
         setContent {

@@ -11,6 +11,9 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -123,6 +126,27 @@ private fun ColorScheme.black(): ColorScheme = copy(
     surfaceContainerHighest = Color(0xFF222222),
     outlineVariant = Color(0xFF2A2A2A),
 )
+
+/** Schermafbeeldingen blokkeren of toestaan volgens de instelling; volgt wijzigingen meteen. */
+fun androidx.activity.ComponentActivity.followScreenCapture() {
+    fun apply(allow: Boolean) {
+        if (allow) window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    }
+    apply(Look.state.value.allowScreenshots)
+    lifecycleScope.launch { Look.state.collect { apply(it.allowScreenshots) } }
+}
+
+/** Scherm aan houden zolang dit onderdeel zichtbaar is (bij een getoond wachtwoord, als dat aan staat). */
+@Composable
+fun KeepScreenOnWhileShown() {
+    if (!LocalAppearance.current.keepScreenOn) return
+    val view = LocalView.current
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
+}
 
 @Composable
 fun NVictTheme(content: @Composable () -> Unit) {

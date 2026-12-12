@@ -85,6 +85,8 @@ import nl.nvict.pass.ui.Logo
 import nl.nvict.pass.ui.NVictColors
 import nl.nvict.pass.ui.NVictTheme
 import nl.nvict.pass.ui.PasswordField
+import nl.nvict.pass.ui.QuickUnlock
+import nl.nvict.pass.ui.followScreenCapture
 import nl.nvict.pass.ui.hostOf
 import java.util.Locale
 import java.util.UUID
@@ -103,7 +105,7 @@ class AutofillActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        followScreenCapture()
         prefs = Prefs(this)
         mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_PICK
         @Suppress("DEPRECATION")
@@ -138,110 +140,10 @@ class AutofillActivity : FragmentActivity() {
 
     // ------------------------------------------------------------- ontgrendelen
 
+    private val unlock by lazy { QuickUnlock(this, prefs, busy, error) { subtitle() } }
+
     @Composable
-    private fun UnlockPane() {
-        val recent = remember { prefs.recent() }
-        var chosen by remember { mutableStateOf(recent.firstOrNull()) }
-        var password by remember { mutableStateOf("") }
-        var menu by remember { mutableStateOf(false) }
-        val db = chosen
-        val biometric = db != null && BiometricVault.available(this) &&
-            BiometricVault.status(this, db.uri, prefs.biometricDays) == BiometricVault.Status.VALID
-        LaunchedEffect(db?.uri) { if (biometric && db != null) unlockWithBiometric(db) }
-
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Header(T("Ontgrendel NVict Pass", "Unlock NVict Pass"), subtitle())
-            if (db == null) {
-                Text(T("Open NVict Pass eerst één keer en kies je database.", "Open NVict Pass once first and choose your database."))
-                Button(onClick = { finish() }) { Text(T("Sluiten", "Close")) }
-                return@Column
-            }
-            Box {
-                OutlinedButton(onClick = { menu = true }, enabled = recent.size > 1, modifier = Modifier.fillMaxWidth()) {
-                    Text(db.name.ifBlank { T("Database", "Database") }, modifier = Modifier.weight(1f), maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    recent.sortedByDescending { it.favorite }.forEach { item ->
-                        DropdownMenuItem(text = { Text((if (item.favorite) "★ " else "") + item.name.ifBlank { "Database" }) },
-                            onClick = { menu = false; chosen = item; error.value = "" })
-                    }
-                }
-            }
-            if (biometric) {
-                Button(onClick = { unlockWithBiometric(db) }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                    Icon(Icons.Default.Fingerprint, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(T("Ontgrendel met vingerafdruk", "Unlock with fingerprint"))
-                }
-            }
-            PasswordField(password, { password = it; error.value = "" }, T("Hoofdwachtwoord", "Master password"),
-                onDone = { unlockWithPassword(db, password) })
-            ErrorLine()
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { finish() }) { Text(T("Annuleren", "Cancel")) }
-                Button(onClick = { unlockWithPassword(db, password) }, enabled = !busy.value) { Text(T("Ontgrendelen", "Unlock")) }
-            }
-        }
-    }
-
-    private fun unlockWithPassword(db: RecentDatabase, password: String) {
-        if (password.isEmpty() && db.keyfileUri.isEmpty()) {
-            error.value = T("Vul je hoofdwachtwoord in.", "Enter your master password.")
-            return
-        }
-        open(db) {
-            val keyfile = if (db.keyfileUri.isNotEmpty()) Storage.read(this, Uri.parse(db.keyfileUri)) else null
-            Secret(password, keyfile)
-        }
-    }
-
-    private fun unlockWithBiometric(db: RecentDatabase) {
-        val cipher = BiometricVault.decryptCipher(this, db.uri) ?: run {
-            error.value = T("Gebruik je hoofdwachtwoord.", "Use your master password.")
-            return
-        }
-        val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                val authenticated = result.cryptoObject?.cipher ?: return
-                val secret = BiometricVault.load(this@AutofillActivity, db.uri, authenticated)
-                if (secret == null) error.value = T("Gebruik je hoofdwachtwoord.", "Use your master password.")
-                else open(db) { secret }
-            }
-        })
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(T("Ontgrendel NVict Pass", "Unlock NVict Pass"))
-            .setSubtitle(subtitle())
-            .setNegativeButtonText(T("Hoofdwachtwoord gebruiken", "Use master password"))
-            .setAllowedAuthenticators(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .build()
-        prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
-    }
-
-    private fun open(db: RecentDatabase, secret: suspend () -> Secret) {
-        if (busy.value) return
-        busy.value = true
-        error.value = ""
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                Session.lock.withLock {
-                    val opened = Vault.open(this@AutofillActivity, Uri.parse(db.uri), secret())
-                    prefs.remember(db.copy(name = opened.name))
-                    withContext(Dispatchers.Main) {
-                        Session.vault?.let { Session.close(this@AutofillActivity) }
-                        Session.open(this@AutofillActivity, opened)
-                    }
-                }
-            } catch (e: WrongKeyException) {
-                error.value = T("Het hoofdwachtwoord of het sleutelbestand klopt niet.", "The master password or key file is not correct.")
-            } catch (e: Exception) {
-                error.value = e.message ?: e.javaClass.simpleName
-            } finally {
-                busy.value = false
-            }
-        }
-    }
+    private fun UnlockPane() = unlock.Pane(onCancel = ::finish)
 
     // ------------------------------------------------------------- kiezen en invullen
 

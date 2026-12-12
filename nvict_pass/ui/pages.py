@@ -248,7 +248,10 @@ class UnlockPage(QWidget):
     def _submit(self):
         if not self.unlock_button.isEnabled():
             return
-        self.unlockRequested.emit(self.password.text(), self.keyfile.text(),
+        password = self.password.text()
+        # Het hoofdwachtwoord blijft niet in het veld staan, ook niet na een typfout
+        self.password.clear()
+        self.unlockRequested.emit(password, self.keyfile.text(),
                                   self.use_hello.isVisible() and self.use_hello.isChecked())
 
 
@@ -297,6 +300,7 @@ class DetailPanel(QWidget):
         self.show_entry(None)
 
     def show_entry(self, entry: EntryData | None) -> None:
+        look.password_shown(False)   # een ander item: getoond wachtwoord is weer verborgen
         self._uid = entry.uuid if entry else None
         body = QWidget()
         col = QVBoxLayout(body)
@@ -407,6 +411,8 @@ class DetailPanel(QWidget):
             toggle.setCheckable(True)
 
             def flip(on, s=shown, t=toggle):
+                if secret:
+                    look.password_shown(on)
                 if on and key == "password" and look.readable():
                     s.setTextFormat(Qt.TextFormat.RichText)
                     s.setText(look.readable_html(value))

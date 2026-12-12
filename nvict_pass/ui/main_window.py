@@ -13,7 +13,7 @@ import shutil
 from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
 from PySide6.QtGui import QCursor, QDesktopServices, QIcon
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QInputDialog, QMainWindow, QMessageBox, QStackedWidget,
+    QApplication, QFileDialog, QInputDialog, QMainWindow, QMessageBox, QStackedWidget, QWidget,
 )
 
 from ..core import hello
@@ -21,7 +21,7 @@ from ..core import keyfile as keyfilemod
 from ..core.paths import local_dir
 from ..core.settings import Settings
 from ..core.vault import MasterKeyChangedElsewhere, NotADatabaseError, Vault, VaultError, WrongKeyError, composite_key
-from . import dialogs, look, theme, updates
+from . import dialogs, look, theme, updates, winutil
 from .emergency import key_for_sheet, print_sheet
 from .i18n import T
 from .pages import StartPage, UnlockPage, VaultPage
@@ -346,6 +346,7 @@ class MainWindow(QMainWindow):
             self.vault.lock()
             self.vault = None
         look.set_look(self.settings, self._custom_icon)   # pictogrammen van deze database uit het geheugen
+        winutil.keep_display_on(False)
         self.vault_page.clear()
         if self.current_path and Path(self.current_path).exists():
             self._hello_auto_tried.add(self.current_path)  # na vergrendelen niet meteen weer Hello tonen
@@ -361,6 +362,9 @@ class MainWindow(QMainWindow):
     def eventFilter(self, obj, event):
         if self.vault and event.type() in _ACTIVITY_EVENTS:
             self._restart_autolock()
+        if event.type() == QEvent.Type.Show and isinstance(obj, QWidget) and obj.isWindow():
+            # elk venster en elke dialoog: niet in schermafbeeldingen of opnames (tenzij toegestaan)
+            winutil.set_capture_hidden(obj, not self.settings.allow_screenshots)
         return False
 
     def changeEvent(self, event):
@@ -825,6 +829,9 @@ class MainWindow(QMainWindow):
 
     def _apply_look(self):
         """Thema, accentkleur, tekstgrootte en lijstweergave meteen toepassen (zonder herstarten)."""
+        for window in QApplication.topLevelWidgets():
+            if window.isVisible():
+                winutil.set_capture_hidden(window, not self.settings.allow_screenshots)
         theme.apply(QApplication.instance(), self.settings.theme, self.settings.accent, self.settings.text_size)
         look.set_look(self.settings, self._custom_icon)
         if self.vault:

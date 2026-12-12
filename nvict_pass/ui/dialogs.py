@@ -505,11 +505,16 @@ class HistoryDialog(QDialog):
             self.table.selectRow(0)
 
     def _fill(self, *_):
+        look.password_shown(self.show_pw.isChecked())
         for r, v in enumerate(self._versions):
             when = v.modified.astimezone().strftime("%d-%m-%Y %H:%M") if v.modified else ""
             password = v.password if self.show_pw.isChecked() else "•" * min(max(len(v.password), 8), 16)
             for c, text in enumerate((when, v.title, v.username, password)):
                 self.table.setItem(r, c, QTableWidgetItem(text))
+
+    def done(self, result):
+        look.password_shown(False)
+        super().done(result)
 
     def _restore(self):
         rows = self.table.selectionModel().selectedRows()
@@ -903,6 +908,18 @@ class SettingsDialog(QDialog):
         self.clipboard.setValue(settings.clipboard_seconds)
         form.addRow(T("Klembord wissen na", "Clear clipboard after"), self.clipboard)
 
+        self.allow_screenshots = QCheckBox(T("Schermafbeeldingen, schermopnames en schermdelen toestaan",
+                                             "Allow screenshots, screen recording and screen sharing"))
+        self.allow_screenshots.setToolTip(T("Uit: de vensters van NVict Pass blijven leeg in schermafbeeldingen, opnames en "
+                                            "bij schermdelen (bijvoorbeeld bij hulp op afstand).",
+                                            "Off: the NVict Pass windows stay blank in screenshots, recordings and when "
+                                            "sharing your screen (for example during remote support)."))
+        self.allow_screenshots.setChecked(settings.allow_screenshots)
+        form.addRow("", self.allow_screenshots)
+        self.keep_screen_on = QCheckBox(T("Scherm aan houden bij een getoond wachtwoord", "Keep the screen on while a password is shown"))
+        self.keep_screen_on.setChecked(settings.keep_screen_on)
+        form.addRow("", self.keep_screen_on)
+
         self.hello_days = QSpinBox()
         self.hello_days.setRange(0, 30)
         self.hello_days.setSuffix(T(" dagen", " days"))
@@ -944,6 +961,8 @@ class SettingsDialog(QDialog):
         s.icon_style = self.icon_style.currentData()
         s.favorites_top = self.favorites_top.isChecked()
         s.readable_passwords = self.readable.isChecked()
+        s.allow_screenshots = self.allow_screenshots.isChecked()
+        s.keep_screen_on = self.keep_screen_on.isChecked()
         s.auto_backup_dir = self.backup_dir.text().strip()
         s.autolock_minutes = self.autolock.value()
         s.clipboard_seconds = self.clipboard.value()

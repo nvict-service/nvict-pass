@@ -248,6 +248,7 @@ internal fun HistoryScreen(vm: MainViewModel, state: UiState, uuid: UUID) {
     var confirm by remember { mutableStateOf<Int?>(null) }
     val readable = LocalAppearance.current.readable
     BackHandler { vm.showDetail(uuid) }
+    if (show) KeepScreenOnWhileShown()
     Scaffold(
         topBar = {
             TopAppBar(
