@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="window_background">#1E1E1E</color>
+    <color name="autofill_bg">#2D2D2D</color>
+    <color name="autofill_title">#F0F0F0</color>
+    <color name="autofill_subtitle">#B4B4B4</color>
 </resources>
