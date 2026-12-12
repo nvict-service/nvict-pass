@@ -3,9 +3,12 @@ name: Android
 on:
   push:
     branches: [main, 'test/**']
+    # Alleen documentatie of Play Store-materiaal gewijzigd: geen nieuwe build/versie
     paths:
       - 'android/**'
       - '.github/workflows/android.yml'
+      - '!android/**.md'
+      - '!android/distribution/play-store/**'
   workflow_dispatch:
 
 permissions:
@@ -48,7 +51,7 @@ jobs:
       - name: Testen en bouwen
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'nvict-pass' }}
+          KEY_ALIAS: nvict-pass
         run: |
           chmod +x gradlew
           if [ "$SIGNED" = "true" ]; then TASKS="assembleRelease bundleRelease"; else TASKS="assembleDebug"; fi
@@ -96,3 +99,27 @@ jobs:
               --title "NVict Pass Android 1.0.${BUILD_NUMBER} (testversie)" \
               --notes "Testversie (debug-ondertekend). ${NOTES:-}"
           fi
+
+      - name: Service-account voor Google Play
+        if: env.SIGNED == 'true' && github.ref == 'refs/heads/main'
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -z "$PLAY_SERVICE_ACCOUNT_JSON" ]; then
+            echo "::notice::Secret PLAY_SERVICE_ACCOUNT_JSON ontbreekt; de AAB wordt niet naar Google Play geüpload."
+            exit 0
+          fi
+          echo "$PLAY_SERVICE_ACCOUNT_JSON" > "$RUNNER_TEMP/play-service-account.json"
+          echo "PLAY_UPLOAD=true" >> "$GITHUB_ENV"
+
+      - name: Uploaden naar Google Play (interne test)
+        if: env.PLAY_UPLOAD == 'true'
+        uses: r0adkll/upload-google-play@v1.1.3
+        with:
+          serviceAccountJson: ${{ runner.temp }}/play-service-account.json
+          packageName: nl.nvict.pass
+          releaseFiles: android/out/*.aab
+          track: internal
+          status: completed
+          releaseName: 1.0.${{ github.run_number }}
+          whatsNewDirectory: android/distribution/whatsnew
