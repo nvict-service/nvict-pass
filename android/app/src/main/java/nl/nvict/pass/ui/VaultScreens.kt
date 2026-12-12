@@ -1,0 +1,771 @@
+package nl.nvict.pass.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Autorenew
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import nl.nvict.pass.data.CustomField
+import nl.nvict.pass.data.EntryItem
+import nl.nvict.pass.data.Generator
+import nl.nvict.pass.data.GroupItem
+import nl.nvict.pass.data.T
+import java.util.Locale
+import java.util.UUID
+
+// ------------------------------------------------------------------ lijst met groepen en items
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, String) -> Int) {
+    val context = LocalContext.current
+    var query by rememberSaveable { mutableStateOf("") }
+    var menu by remember { mutableStateOf(false) }
+    var generator by remember { mutableStateOf(false) }
+    var newGroup by remember { mutableStateOf(false) }
+    var switching by remember { mutableStateOf(false) }
+    var groupMenu by remember { mutableStateOf<GroupItem?>(null) }
+    var renaming by remember { mutableStateOf<GroupItem?>(null) }
+    var moving by remember { mutableStateOf<GroupItem?>(null) }
+    var confirmGroupDelete by remember { mutableStateOf<GroupItem?>(null) }
+
+    val root = state.groups.firstOrNull { it.parent == null }
+    val currentId = state.currentGroup ?: root?.uuid
+    val current = state.groups.firstOrNull { it.uuid == currentId }
+    val q = query.trim().lowercase(Locale.ROOT)
+    val searching = q.isNotEmpty()
+    val subgroups = if (searching) emptyList() else state.groups.filter { it.parent == currentId }
+        .sortedBy { it.name.lowercase(Locale.ROOT) }
+    val items = if (searching) {
+        state.entries.filter { e ->
+            e.title.lowercase(Locale.ROOT).contains(q) || e.username.lowercase(Locale.ROOT).contains(q) ||
+                e.url.lowercase(Locale.ROOT).contains(q) || e.notes.lowercase(Locale.ROOT).contains(q) ||
+                e.fields.any { !it.protected && it.value.lowercase(Locale.ROOT).contains(q) }
+        }
+    } else {
+        state.entries.filter { it.groupUuid == currentId }
+    }
+
+    BackHandler { if (searching) query = "" else if (!vm.groupUp()) vm.lockVault() }
+
+    fun copy(value: String, what: String) = copyWithToast(context, onCopy, value, what)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Row(Modifier.clickable { switching = true }, verticalAlignment = Alignment.CenterVertically) {
+                        Text(state.vaultName, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        Icon(Icons.Default.SwapHoriz, T("Andere database", "Other database"),
+                            modifier = Modifier.padding(start = 6.dp).size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
+                },
+                actions = {
+                    IconButton(onClick = vm::lockVault) { Icon(Icons.Default.Lock, T("Vergrendelen", "Lock")) }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, T("Menu", "Menu")) }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text(T("Nieuwe groep", "New group")) },
+                                leadingIcon = { Icon(Icons.Default.CreateNewFolder, null) },
+                                onClick = { menu = false; newGroup = true })
+                            DropdownMenuItem(text = { Text(T("Andere database", "Other database")) },
+                                leadingIcon = { Icon(Icons.Default.SwapHoriz, null) },
+                                onClick = { menu = false; switching = true })
+                            DropdownMenuItem(text = { Text(T("Wachtwoordgenerator", "Password generator")) },
+                                onClick = { menu = false; generator = true })
+                            DropdownMenuItem(text = { Text(T("Nu synchroniseren", "Sync now")) },
+                                onClick = { menu = false; vm.refresh(showResult = true) })
+                            DropdownMenuItem(text = { Text(T("Instellingen", "Settings")) },
+                                onClick = { menu = false; vm.showSettings() })
+                        }
+                    }
+                },
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(onClick = { vm.showEdit(null) }) { Icon(Icons.Default.Add, T("Nieuw item", "New item")) }
+        },
+    ) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            OutlinedTextField(
+                value = query, onValueChange = { query = it },
+                placeholder = { Text(T("Zoeken in alle groepen…", "Search all groups…")) },
+                leadingIcon = { Icon(Icons.Default.Search, null) },
+                trailingIcon = { if (searching) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, null) } },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            if (!searching) Breadcrumb(state.groups, currentId, root?.uuid, onOpen = { vm.openGroup(if (it == root?.uuid) null else it) })
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 88.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(subgroups, key = { "g" + it.uuid }) { group ->
+                    GroupCard(group, onClick = { vm.openGroup(group.uuid) }, onMenu = { groupMenu = group })
+                }
+                if (subgroups.isNotEmpty() && items.isNotEmpty()) {
+                    item(key = "divider") { Spacer(Modifier.height(6.dp)) }
+                }
+                items(items, key = { "e" + it.uuid }) { item ->
+                    EntryCard(item, showGroup = searching, onClick = { vm.showDetail(item.uuid) },
+                        onCopy = { copy(item.password, T("Wachtwoord", "Password")) })
+                }
+                if (subgroups.isEmpty() && items.isEmpty()) {
+                    item(key = "empty") {
+                        Text(
+                            when {
+                                searching -> T("Niets gevonden.", "Nothing found.")
+                                state.entries.isEmpty() -> T("Nog geen items. Tik op + om je eerste wachtwoord toe te voegen.",
+                                    "No items yet. Tap + to add your first password.")
+                                else -> T("Deze groep is leeg.", "This group is empty.")
+                            },
+                            modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    groupMenu?.let { group ->
+        AlertDialog(
+            onDismissRequest = { groupMenu = null },
+            title = { Text(group.name) },
+            text = {
+                Column {
+                    ActionRow(Icons.Default.Edit, T("Naam wijzigen", "Rename")) { groupMenu = null; renaming = group }
+                    ActionRow(Icons.Default.Folder, T("Verplaatsen naar groep…", "Move to group…")) { groupMenu = null; moving = group }
+                    ActionRow(Icons.Default.Delete, T("Verwijderen", "Delete")) { groupMenu = null; confirmGroupDelete = group }
+                }
+            },
+            confirmButton = { TextButton(onClick = { groupMenu = null }) { Text(T("Sluiten", "Close")) } },
+        )
+    }
+    if (newGroup) NameDialog(T("Nieuwe groep", "New group") + (current?.takeIf { it.parent != null }?.let { " in ${it.name}" } ?: ""), "",
+        onClose = { newGroup = false }) { vm.addGroup(it); newGroup = false }
+    renaming?.let { group ->
+        NameDialog(T("Naam wijzigen", "Rename"), group.name, onClose = { renaming = null }) { vm.renameGroup(group.uuid, it); renaming = null }
+    }
+    moving?.let { group ->
+        GroupPicker(T("Verplaatsen naar", "Move to"), state.groups.filter { it.parent == null || (it.path != group.path && !it.path.startsWith(group.path + " / ")) },
+            selected = group.parent, onClose = { moving = null }) { target -> vm.moveGroup(group.uuid, target); moving = null }
+    }
+    confirmGroupDelete?.let { group ->
+        AlertDialog(
+            onDismissRequest = { confirmGroupDelete = null },
+            title = { Text(T("Groep verwijderen?", "Delete group?")) },
+            text = { Text(T("'${group.name}' verwijderen? Dit geldt ook op je andere apparaten.",
+                "Delete '${group.name}'? This also applies to your other devices.")) },
+            confirmButton = { TextButton(onClick = { confirmGroupDelete = null; vm.deleteGroup(group.uuid) }) { Text(T("Verwijderen", "Delete")) } },
+            dismissButton = { TextButton(onClick = { confirmGroupDelete = null }) { Text(T("Annuleren", "Cancel")) } },
+        )
+    }
+    if (switching) SwitchDatabaseDialog(vm, state, onClose = { switching = false })
+    if (generator) GeneratorDialog(onClose = { generator = false }, onUse = null, onCopy = { copy(it, T("Wachtwoord", "Password")) })
+}
+
+/** Pad van de huidige groep: Hoofdgroep › Werk › Klanten (elk deel tikbaar). */
+@Composable
+private fun Breadcrumb(groups: List<GroupItem>, current: UUID?, root: UUID?, onOpen: (UUID) -> Unit) {
+    val chain = mutableListOf<GroupItem>()
+    var cursor = groups.firstOrNull { it.uuid == current }
+    while (cursor != null) {
+        chain.add(0, cursor)
+        cursor = groups.firstOrNull { it.uuid == cursor!!.parent }
+    }
+    if (chain.size <= 1) return
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        chain.forEachIndexed { index, group ->
+            if (index > 0) Icon(Icons.Default.ChevronRight, null, modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            val last = index == chain.lastIndex
+            Row(
+                Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !last) { onOpen(group.uuid) }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (group.uuid == root) Icon(Icons.Default.Home, null, modifier = Modifier.size(18.dp).padding(end = 2.dp),
+                    tint = MaterialTheme.colorScheme.primary)
+                Text(
+                    if (group.uuid == root) T("Alles", "All") else group.name,
+                    fontWeight = if (last) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (last) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupCard(group: GroupItem, onClick: () -> Unit, onMenu: () -> Unit) {
+    Card(
+        Modifier.fillMaxWidth().clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)),
+        shape = RoundedCornerShape(14.dp),
+    ) {
+        ListItem(
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            leadingContent = {
+                Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(NVictColors.Purple),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Folder, null, tint = Color.White)
+                }
+            },
+            headlineContent = { Text(group.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            supportingContent = {
+                Text(countText(group), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            },
+            trailingContent = {
+                IconButton(onClick = onMenu) { Icon(Icons.Default.MoreVert, T("Groep", "Group")) }
+            },
+        )
+    }
+}
+
+private fun countText(group: GroupItem): String {
+    val parts = mutableListOf<String>()
+    if (group.groupCount > 0) parts += if (group.groupCount == 1) T("1 groep", "1 group") else T("${group.groupCount} groepen", "${group.groupCount} groups")
+    parts += if (group.entryCount == 1) T("1 item", "1 item") else T("${group.entryCount} items", "${group.entryCount} items")
+    return parts.joinToString(" · ")
+}
+
+private val AVATAR_COLORS = listOf(
+    Color(0xFF10A2DD), Color(0xFF8559A5), Color(0xFF28A745), Color(0xFFE67E22),
+    Color(0xFFD13438), Color(0xFF00897B), Color(0xFF3F51B5), Color(0xFFC2185B),
+)
+
+/** Gekleurd rondje met de eerste letter: zo is elk item in één oogopslag te herkennen. */
+@Composable
+internal fun Avatar(title: String, size: Int = 42) {
+    val letter = title.trim().firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "?"
+    val color = AVATAR_COLORS[Math.floorMod(title.trim().lowercase(Locale.ROOT).hashCode(), AVATAR_COLORS.size)]
+    Box(Modifier.size(size.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+        Text(letter, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size * 0.45).sp)
+    }
+}
+
+@Composable
+private fun EntryCard(item: EntryItem, showGroup: Boolean, onClick: () -> Unit, onCopy: () -> Unit) {
+    Card(
+        Modifier.fillMaxWidth().clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        shape = RoundedCornerShape(14.dp),
+    ) {
+        ListItem(
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            leadingContent = { Avatar(item.title) },
+            headlineContent = {
+                Text(item.title.ifBlank { T("(zonder titel)", "(untitled)") }, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            },
+            supportingContent = {
+                Column {
+                    val sub = listOf(item.username, hostOf(item.url)).filter { it.isNotBlank() }.joinToString("  ·  ")
+                    if (sub.isNotEmpty()) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (showGroup && item.groupPath.isNotEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Folder, null, modifier = Modifier.size(14.dp), tint = NVictColors.Purple)
+                            Spacer(Modifier.width(4.dp))
+                            Text(item.groupPath, style = MaterialTheme.typography.bodySmall, color = NVictColors.Purple,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            },
+            trailingContent = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (item.attachments.isNotEmpty()) Icon(Icons.Default.AttachFile, null, modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (item.password.isNotEmpty()) {
+                        IconButton(onClick = onCopy) { Icon(Icons.Default.ContentCopy, T("Kopieer wachtwoord", "Copy password")) }
+                    }
+                }
+            },
+        )
+    }
+}
+
+internal fun hostOf(url: String): String {
+    if (url.isBlank()) return ""
+    if (url.startsWith("androidapp://")) return url.removePrefix("androidapp://")
+    val full = if (url.contains("://")) url else "https://$url"
+    return Uri.parse(full).host?.removePrefix("www.") ?: url
+}
+
+private fun copyWithToast(context: android.content.Context, onCopy: (String, String) -> Int, value: String, what: String) {
+    if (value.isEmpty()) return
+    val seconds = onCopy(value, what)
+    val text = if (seconds > 0) T("$what gekopieerd, wordt over $seconds s gewist.", "$what copied, cleared in $seconds s.")
+    else T("$what gekopieerd.", "$what copied.")
+    android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
+}
+
+// ------------------------------------------------------------------ één item
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DetailScreen(vm: MainViewModel, state: UiState, uuid: UUID, onCopy: (String, String) -> Int) {
+    val context = LocalContext.current
+    val item = state.entries.firstOrNull { it.uuid == uuid }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf<String?>(null) }
+    val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { target ->
+        val name = saving
+        if (target != null && name != null) vm.saveAttachment(uuid, name, target)
+        saving = null
+    }
+    BackHandler { vm.showEntries() }
+    if (item == null) {
+        LaunchedEffect(uuid) { vm.showEntries() }
+        return
+    }
+    fun copy(value: String, what: String) = copyWithToast(context, onCopy, value, what)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = { IconButton(onClick = vm::showEntries) { Icon(Icons.AutoMirrored.Filled.ArrowBack, T("Terug", "Back")) } },
+                actions = {
+                    IconButton(onClick = { vm.showEdit(uuid) }) { Icon(Icons.Default.Edit, T("Bewerken", "Edit")) }
+                    IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, T("Verwijderen", "Delete")) }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Avatar(item.title, 52)
+                Spacer(Modifier.width(14.dp))
+                Column {
+                    Text(item.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    if (item.groupPath.isNotEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Folder, null, modifier = Modifier.size(16.dp), tint = NVictColors.Purple)
+                            Spacer(Modifier.width(4.dp))
+                            Text(item.groupPath, color = NVictColors.Purple, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            if (item.username.isNotEmpty()) FieldCard(T("Gebruikersnaam", "Username"), item.username, secret = false,
+                onCopy = { copy(item.username, T("Gebruikersnaam", "Username")) })
+            if (item.password.isNotEmpty()) FieldCard(T("Wachtwoord", "Password"), item.password, secret = true,
+                onCopy = { copy(item.password, T("Wachtwoord", "Password")) })
+            if (item.url.isNotEmpty()) FieldCard(T("Website", "Website"), item.url, secret = false,
+                onCopy = { copy(item.url, T("Website", "Website")) },
+                extra = if (!item.url.startsWith("androidapp://")) {
+                    { IconButton(onClick = { openUrl(context, item.url) }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, T("Open website", "Open website")) } }
+                } else null)
+            item.fields.forEach { field ->
+                FieldCard(field.name, field.value, secret = field.protected, onCopy = { copy(field.value, field.name) })
+            }
+            if (item.notes.isNotEmpty()) FieldCard(T("Notities", "Notes"), item.notes, secret = false, multiline = true,
+                onCopy = { copy(item.notes, T("Notities", "Notes")) })
+            if (item.attachments.isNotEmpty()) {
+                SectionTitle(T("Bijlagen", "Attachments"))
+                item.attachments.forEach { att ->
+                    Card(
+                        Modifier.fillMaxWidth().clickable { vm.openAttachment(uuid, att.name) { context.startActivity(it) } },
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    ) {
+                        ListItem(
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            leadingContent = { Icon(Icons.Default.AttachFile, null, tint = MaterialTheme.colorScheme.primary) },
+                            headlineContent = { Text(att.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = { Text(sizeText(att.size), color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                            trailingContent = {
+                                IconButton(onClick = { saving = att.name; saveLauncher.launch(att.name) }) {
+                                    Icon(Icons.Default.Download, T("Opslaan als…", "Save as…"))
+                                }
+                            },
+                        )
+                    }
+                }
+                Text(T("Tik om te openen met een andere app. De tijdelijke kopie wordt gewist bij het vergrendelen.",
+                    "Tap to open with another app. The temporary copy is deleted when locking."),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(T("Verwijderen?", "Delete?")) },
+            text = { Text(T("'${item.title}' verwijderen? Dit geldt ook op je andere apparaten.",
+                "Delete '${item.title}'? This also applies to your other devices.")) },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; vm.delete(uuid) }) { Text(T("Verwijderen", "Delete")) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(T("Annuleren", "Cancel")) } },
+        )
+    }
+}
+
+private fun sizeText(bytes: Int): String = when {
+    bytes <= 0 -> ""
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> String.format(Locale.ROOT, "%.0f KB", bytes / 1024.0)
+    else -> String.format(Locale.ROOT, "%.1f MB", bytes / 1024.0 / 1024.0)
+}
+
+/** Eén veld met label, waarde (verborgen bij geheime velden) en kopieerknop. */
+@Composable
+private fun FieldCard(
+    label: String, value: String, secret: Boolean, onCopy: () -> Unit,
+    multiline: Boolean = false, extra: (@Composable () -> Unit)? = null,
+) {
+    var visible by remember(label, value) { mutableStateOf(!secret) }
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Row(Modifier.padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Text(
+                    if (visible) value else "•".repeat(value.length.coerceIn(8, 16)),
+                    fontFamily = if (secret) FontFamily.Monospace else FontFamily.Default,
+                    maxLines = if (multiline) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (secret) IconButton(onClick = { visible = !visible }) {
+                Icon(if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility, T("Tonen of verbergen", "Show or hide"))
+            }
+            extra?.invoke()
+            IconButton(onClick = onCopy) { Icon(Icons.Default.ContentCopy, T("Kopiëren", "Copy")) }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ bewerken
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun EditScreen(vm: MainViewModel, state: UiState, uuid: UUID?) {
+    val existing = remember(uuid) { uuid?.let(vm::entry) }
+    var title by rememberSaveable { mutableStateOf(existing?.title ?: "") }
+    var username by rememberSaveable { mutableStateOf(existing?.username ?: "") }
+    var password by remember { mutableStateOf(existing?.password ?: Generator.generate()) }
+    var url by rememberSaveable { mutableStateOf(existing?.url ?: "") }
+    var notes by rememberSaveable { mutableStateOf(existing?.notes ?: "") }
+    val fields = remember { mutableStateListOf<CustomField>().apply { addAll(existing?.fields ?: emptyList()) } }
+    val root = state.groups.firstOrNull { it.parent == null }
+    var group by remember { mutableStateOf(existing?.groupUuid ?: state.currentGroup ?: root?.uuid) }
+    var pickingGroup by remember { mutableStateOf(false) }
+    var editingField by remember { mutableStateOf<Int?>(null) }
+    var error by remember { mutableStateOf("") }
+    var generator by remember { mutableStateOf(false) }
+    val back = { if (uuid != null) vm.showDetail(uuid) else vm.showEntries() }
+    BackHandler { back() }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (uuid == null) T("Nieuw item", "New item") else T("Item bewerken", "Edit item")) },
+                navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, T("Terug", "Back")) } },
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            OutlinedTextField(title, { title = it; error = "" }, label = { Text(T("Titel", "Title")) },
+                placeholder = { Text(T("Bijvoorbeeld: Bank, Gmail, Netflix", "For example: Bank, Gmail, Netflix")) },
+                singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(username, { username = it }, label = { Text(T("Gebruikersnaam", "Username")) },
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false))
+            PasswordField(password, { password = it }, T("Wachtwoord", "Password"), trailingExtra = {
+                IconButton(onClick = { generator = true }) { Icon(Icons.Default.Autorenew, T("Genereer", "Generate")) }
+            })
+            StrengthMeter(password)
+            OutlinedTextField(url, { url = it }, label = { Text(T("Website", "Website")) }, singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
+            val groupItem = state.groups.firstOrNull { it.uuid == group }
+            OutlinedButton(onClick = { pickingGroup = true }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Folder, null, tint = NVictColors.Purple)
+                Spacer(Modifier.width(8.dp))
+                Text(T("Groep: ", "Group: ") + (groupItem?.takeIf { it.parent != null }?.path ?: T("Alles (hoofdgroep)", "All (root group)")),
+                    modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedTextField(notes, { notes = it }, label = { Text(T("Notities", "Notes")) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp))
+
+            SectionTitle(T("Extra velden", "Extra fields"))
+            fields.forEachIndexed { index, field ->
+                Card(
+                    Modifier.fillMaxWidth().clickable { editingField = index },
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                ) {
+                    Row(Modifier.padding(start = 14.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(field.name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            Text(if (field.protected) "••••••••" else field.value, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(onClick = { fields.removeAt(index) }) { Icon(Icons.Default.Delete, T("Veld verwijderen", "Remove field")) }
+                    }
+                }
+            }
+            TextButton(onClick = { editingField = -1 }) {
+                Icon(Icons.Default.Add, null)
+                Spacer(Modifier.width(6.dp))
+                Text(T("Veld toevoegen", "Add field"))
+            }
+            if ((existing?.attachments?.size ?: 0) > 0) {
+                Text(T("Bijlagen blijven bewaard; toevoegen of verwijderen kan in KeePass of NVict Pass voor Windows.",
+                    "Attachments are kept; adding or removing them is possible in KeePass or NVict Pass for Windows."),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            ErrorText(error.ifEmpty { state.error })
+            Button(onClick = {
+                val names = fields.map { it.name.trim() }
+                error = when {
+                    title.isBlank() -> T("Geef het item een titel.", "Give the item a title.")
+                    names.size != names.toSet().size -> T("Twee extra velden hebben dezelfde naam.", "Two extra fields have the same name.")
+                    else -> ""
+                }
+                if (error.isEmpty()) {
+                    val fixedUrl = url.trim().let {
+                        if (it.isNotEmpty() && !it.contains("://") && !it.startsWith("androidapp:")) "https://$it" else it
+                    }
+                    vm.save(uuid, title.trim(), username.trim(), password, fixedUrl, notes,
+                        fields.map { it.copy(name = it.name.trim()) }, group)
+                }
+            }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text(T("Opslaan", "Save")) }
+        }
+    }
+    if (generator) GeneratorDialog(onClose = { generator = false }, onUse = { password = it; generator = false }, onCopy = null)
+    if (pickingGroup) GroupPicker(T("Groep kiezen", "Choose group"), state.groups, group,
+        onClose = { pickingGroup = false }) { group = it; pickingGroup = false }
+    editingField?.let { index ->
+        FieldDialog(if (index >= 0) fields[index] else null, onClose = { editingField = null }) { field ->
+            if (index >= 0) fields[index] = field else fields.add(field)
+            editingField = null
+        }
+    }
+}
+
+@Composable
+private fun FieldDialog(field: CustomField?, onClose: () -> Unit, onSave: (CustomField) -> Unit) {
+    var name by remember { mutableStateOf(field?.name ?: "") }
+    var value by remember { mutableStateOf(field?.value ?: "") }
+    var protected by remember { mutableStateOf(field?.protected ?: false) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(if (field == null) T("Veld toevoegen", "Add field") else T("Veld bewerken", "Edit field")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text(T("Naam", "Name")) }, singleLine = true)
+                OutlinedTextField(value, { value = it }, label = { Text(T("Waarde", "Value")) })
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { protected = !protected }) {
+                    Checkbox(protected, { protected = it })
+                    Text(T("Geheim (verborgen tonen)", "Secret (shown hidden)"))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(CustomField(name.trim(), value, protected)) }, enabled = name.isNotBlank()) {
+                Text(T("OK", "OK"))
+            }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text(T("Annuleren", "Cancel")) } },
+    )
+}
+
+// ------------------------------------------------------------------ dialogen
+
+@Composable
+private fun NameDialog(title: String, initial: String, onClose: () -> Unit, onSave: (String) -> Unit) {
+    var name by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(title) },
+        text = { OutlinedTextField(name, { name = it }, label = { Text(T("Naam", "Name")) }, singleLine = true) },
+        confirmButton = { TextButton(onClick = { onSave(name.trim()) }, enabled = name.isNotBlank()) { Text(T("OK", "OK")) } },
+        dismissButton = { TextButton(onClick = onClose) { Text(T("Annuleren", "Cancel")) } },
+    )
+}
+
+/** Lijst met alle groepen, ingesprongen per niveau. */
+@Composable
+internal fun GroupPicker(title: String, groups: List<GroupItem>, selected: UUID?, onClose: () -> Unit, onPick: (UUID) -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(title) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                items(groups, key = { it.uuid }) { group ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                            .background(if (group.uuid == selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .clickable { onPick(group.uuid) }
+                            .padding(start = (8 + group.depth * 18).dp, top = 10.dp, bottom = 10.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(if (group.parent == null) Icons.Default.Home else Icons.Default.Folder, null,
+                            tint = if (group.parent == null) MaterialTheme.colorScheme.primary else NVictColors.Purple,
+                            modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(if (group.parent == null) T("Alles (hoofdgroep)", "All (root group)") else group.name, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text(T("Annuleren", "Cancel")) } },
+    )
+}
+
+/** Naar een andere database: favorieten en recente, of een ander bestand kiezen. */
+@Composable
+private fun SwitchDatabaseDialog(vm: MainViewModel, state: UiState, onClose: () -> Unit) {
+    val openLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        onClose()
+        uri?.let(vm::databaseChosen)
+    }
+    val others = state.recent.filter { it.uri != state.vaultUri }.sortedByDescending { it.favorite }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(T("Andere database", "Other database")) },
+        text = {
+            Column {
+                if (others.isEmpty()) {
+                    Text(T("Nog geen andere databases geopend.", "No other databases opened yet."),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                others.forEach { db ->
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { Logo(32) },
+                        headlineContent = { Text(db.name.ifBlank { T("Database", "Database") }, fontWeight = FontWeight.SemiBold) },
+                        supportingContent = { Text(if (db.favorite) T("★ Favoriet", "★ Favourite") else (Uri.parse(db.uri).authority ?: ""),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.clickable { onClose(); vm.switchTo(db.uri) },
+                    )
+                }
+                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                ActionRow(Icons.Default.Folder, T("Ander bestand openen…", "Open another file…")) { openLauncher.launch(arrayOf("*/*")) }
+                ActionRow(Icons.Default.Add, T("Nieuwe database maken", "Create a new database")) { onClose(); vm.lockVault(); vm.showCreate() }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text(T("Sluiten", "Close")) } },
+    )
+}
+
+@Composable
+internal fun ActionRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(16.dp))
+        Text(text)
+    }
+}
+
+internal fun openUrl(context: android.content.Context, url: String) {
+    val full = if (url.contains("://")) url else "https://$url"
+    val uri = Uri.parse(full)
+    if (uri.scheme !in setOf("http", "https")) return
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: Exception) {
+    }
+}

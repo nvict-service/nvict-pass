@@ -35,6 +35,7 @@ object Merge {
 
     private fun Entry.modified(): Instant = times?.lastModificationTime ?: EPOCH
     private fun Group.modified(): Instant = times?.lastModificationTime ?: EPOCH
+    private fun Entry.moved(): Instant = times?.locationChanged ?: EPOCH
 
     private fun Group.allEntries(): Map<UUID, Pair<UUID, Entry>> {
         val out = LinkedHashMap<UUID, Pair<UUID, Entry>>()
@@ -148,13 +149,25 @@ object Merge {
                 continue
             }
             val localEntry = localPair.second
+            // Verplaatst naar een andere groep: de laatste verplaatsing wint (locationChanged, zoals KeePass)
+            var parent = localPair.first
+            val remoteParent = mapParent(pair.first)
+            if (remoteParent != null && remoteParent != parent) {
+                if (remoteEntry.moved() > localEntry.moved() && groupData.containsKey(remoteParent)) {
+                    parent = remoteParent
+                    finalEntries[uuid] = parent to localEntry
+                    updated++
+                } else {
+                    localHasMore = true
+                }
+            }
             when {
                 remoteEntry.modified() > localEntry.modified() -> {
-                    finalEntries[uuid] = localPair.first to withArchived(remoteEntry, localEntry)
+                    finalEntries[uuid] = parent to withArchived(remoteEntry, localEntry)
                     updated++
                 }
                 localEntry.modified() > remoteEntry.modified() -> {
-                    finalEntries[uuid] = localPair.first to withArchived(localEntry, remoteEntry)
+                    finalEntries[uuid] = parent to withArchived(localEntry, remoteEntry)
                     localHasMore = true
                 }
             }

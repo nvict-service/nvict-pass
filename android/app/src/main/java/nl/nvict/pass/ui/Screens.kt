@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -59,6 +61,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -66,6 +69,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -91,17 +95,19 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import nl.nvict.pass.R
 import nl.nvict.pass.data.EntryItem
 import nl.nvict.pass.data.Generator
 import nl.nvict.pass.data.Keyfile
+import nl.nvict.pass.data.RecentDatabase
 import nl.nvict.pass.data.Strength
 import nl.nvict.pass.data.T
 import nl.nvict.pass.data.Vault
 import nl.nvict.pass.security.BiometricVault
 import java.util.UUID
 
-private const val KDBX_MIME = "application/octet-stream"
+internal const val KDBX_MIME = "application/octet-stream"
 
 @Composable
 fun App(vm: MainViewModel, onCopy: (String, String) -> Int) {
@@ -120,8 +126,10 @@ fun App(vm: MainViewModel, onCopy: (String, String) -> Int) {
                 is Screen.Unlock -> UnlockScreen(vm, state, screen.uri)
                 Screen.Create -> CreateScreen(vm, state)
                 Screen.Entries -> EntriesScreen(vm, state, onCopy)
+                is Screen.Detail -> DetailScreen(vm, state, screen.uuid, onCopy)
                 is Screen.Edit -> EditScreen(vm, state, screen.uuid)
-                Screen.Settings -> SettingsScreen(vm)
+                Screen.Settings -> SettingsScreen(vm, state)
+                Screen.ChangePassword -> ChangePasswordScreen(vm, state)
             }
             if (state.busy) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -141,12 +149,12 @@ fun App(vm: MainViewModel, onCopy: (String, String) -> Int) {
 // ------------------------------------------------------------------ onderdelen
 
 @Composable
-private fun Logo(size: Int) {
+internal fun Logo(size: Int) {
     Image(painterResource(R.drawable.app_logo), contentDescription = null, modifier = Modifier.size(size.dp))
 }
 
 @Composable
-private fun PasswordField(
+internal fun PasswordField(
     value: String,
     onChange: (String) -> Unit,
     label: String,
@@ -181,7 +189,7 @@ private fun PasswordField(
 }
 
 @Composable
-private fun StrengthMeter(password: String) {
+internal fun StrengthMeter(password: String) {
     if (password.isEmpty()) return
     val score = Strength.score(password)
     val color = when (score) {
@@ -202,14 +210,14 @@ private fun StrengthMeter(password: String) {
 }
 
 @Composable
-private fun ErrorText(text: String) {
+internal fun ErrorText(text: String) {
     if (text.isNotEmpty()) {
         Text(text, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 6.dp))
     }
 }
 
 @Composable
-private fun Notice(text: String, color: Color = MaterialTheme.colorScheme.primary) {
+internal fun Notice(text: String, color: Color = MaterialTheme.colorScheme.primary) {
     Card(
         colors = CardDefaults.cardColors(containerColor = color.copy(alpha = 0.10f)),
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
@@ -255,32 +263,53 @@ private fun StartScreen(vm: MainViewModel, state: UiState) {
                 "(OneDrive, Google Drive, Dropbox, Synology Drive, Nextcloud). Wijzigingen op beide apparaten worden samengevoegd.",
             "Already using NVict Pass on your PC? Choose Open database and select the file through your cloud app " +
                 "(OneDrive, Google Drive, Dropbox, Synology Drive, Nextcloud). Changes on both devices are merged."))
-        if (state.recent.isNotEmpty()) {
-            Text(T("Recent geopend", "Recently opened"), style = MaterialTheme.typography.titleMedium)
-            state.recent.forEach { item ->
-                var menu by remember { mutableStateOf(false) }
-                Card(
-                    Modifier.fillMaxWidth().clickable { vm.showUnlock(item.uri) },
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                ) {
-                    ListItem(
-                        headlineContent = { Text(item.name.ifBlank { T("Database", "Database") }) },
-                        supportingContent = { Text(Uri.parse(item.uri).authority ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        trailingContent = {
-                            Box {
-                                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, null) }
-                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text(T("Uit deze lijst verwijderen", "Remove from this list")) },
-                                        onClick = { menu = false; vm.forgetRecent(item.uri) },
-                                    )
-                                }
-                            }
-                        },
-                    )
-                }
-            }
+        val favorites = state.recent.filter { it.favorite }
+        val others = state.recent.filter { !it.favorite }
+        if (favorites.isNotEmpty()) {
+            Text(T("Favorieten", "Favourites"), style = MaterialTheme.typography.titleMedium)
+            favorites.forEach { DatabaseCard(vm, it) }
         }
+        if (others.isNotEmpty()) {
+            Text(T("Recent geopend", "Recently opened"), style = MaterialTheme.typography.titleMedium)
+            others.forEach { DatabaseCard(vm, it) }
+        }
+    }
+}
+
+/** Een database in de lijst op het beginscherm: tikken = openen, ster = favoriet. */
+@Composable
+private fun DatabaseCard(vm: MainViewModel, item: RecentDatabase) {
+    var menu by remember { mutableStateOf(false) }
+    Card(
+        Modifier.fillMaxWidth().clickable { vm.switchTo(item.uri) },
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        ListItem(
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            leadingContent = { Logo(36) },
+            headlineContent = { Text(item.name.ifBlank { T("Database", "Database") }, fontWeight = FontWeight.SemiBold) },
+            supportingContent = { Text(Uri.parse(item.uri).authority ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            trailingContent = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { vm.setFavorite(item.uri, !item.favorite) }) {
+                        Icon(
+                            if (item.favorite) Icons.Default.Star else Icons.Default.StarBorder,
+                            if (item.favorite) T("Geen favoriet meer", "Remove from favourites") else T("Favoriet maken", "Make favourite"),
+                            tint = if (item.favorite) NVictColors.Warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, null) }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(T("Uit deze lijst verwijderen", "Remove from this list")) },
+                                onClick = { menu = false; vm.forgetRecent(item.uri) },
+                            )
+                        }
+                    }
+                }
+            },
+        )
     }
 }
 
@@ -344,7 +373,7 @@ private fun UnlockScreen(vm: MainViewModel, state: UiState, uri: String) {
                 Text(T("Voortaan ontgrendelen met vingerafdruk", "Unlock with fingerprint from now on"))
             }
         }
-        if (state.biometricStatus == BiometricVault.Status.NONE && BiometricVault.available(context) && state.useBiometric) {
+        if (state.biometricStatus == BiometricVault.Status.NONE && BiometricVault.available(context) && state.useBiometric && vm.prefs.biometricDays > 0) {
             Text(T("Om de ${vm.prefs.biometricDays} dagen vraagt NVict Pass toch je hoofdwachtwoord, zodat je het niet vergeet.",
                 "Every ${vm.prefs.biometricDays} days NVict Pass still asks for your master password, so you do not forget it."),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -523,204 +552,10 @@ private fun CreateScreen(vm: MainViewModel, state: UiState) {
     }
 }
 
-// ------------------------------------------------------------------ kluis
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, String) -> Int) {
-    val context = LocalContext.current
-    var query by rememberSaveable { mutableStateOf("") }
-    var menu by remember { mutableStateOf(false) }
-    var selected by remember { mutableStateOf<EntryItem?>(null) }
-    var generator by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf<EntryItem?>(null) }
-    val filtered = remember(state.entries, query) {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) state.entries
-        else state.entries.filter { it.title.lowercase().contains(q) || it.username.lowercase().contains(q) || it.url.lowercase().contains(q) }
-    }
-    BackHandler { vm.lockVault() }
-
-    fun copy(value: String, what: String) {
-        if (value.isEmpty()) return
-        val seconds = onCopy(value, what)
-        val text = if (seconds > 0) T("$what gekopieerd, wordt over $seconds s gewist.", "$what copied, cleared in $seconds s.")
-        else T("$what gekopieerd.", "$what copied.")
-        android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(state.vaultName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                actions = {
-                    IconButton(onClick = vm::lockVault) { Icon(Icons.Default.Lock, T("Vergrendelen", "Lock")) }
-                    Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, T("Menu", "Menu")) }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text(T("Wachtwoordgenerator", "Password generator")) },
-                                onClick = { menu = false; generator = true })
-                            DropdownMenuItem(text = { Text(T("Nu synchroniseren", "Sync now")) },
-                                onClick = { menu = false; vm.refresh(showResult = true) })
-                            DropdownMenuItem(text = { Text(T("Instellingen", "Settings")) },
-                                onClick = { menu = false; vm.showSettings() })
-                        }
-                    }
-                },
-            )
-        },
-        floatingActionButton = {
-            FloatingActionButton(onClick = { vm.showEdit(null) }) { Icon(Icons.Default.Add, T("Nieuw item", "New item")) }
-        },
-    ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            OutlinedTextField(
-                value = query, onValueChange = { query = it },
-                placeholder = { Text(T("Zoeken…", "Search…")) },
-                leadingIcon = { Icon(Icons.Default.Search, null) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-            if (state.entries.isEmpty()) {
-                Text(T("Nog geen items. Tik op + om je eerste wachtwoord toe te voegen.", "No items yet. Tap + to add your first password."),
-                    modifier = Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            LazyColumn(Modifier.fillMaxSize()) {
-                items(filtered, key = { it.uuid }) { item ->
-                    ListItem(
-                        headlineContent = { Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = { Text(item.username, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        trailingContent = {
-                            IconButton(onClick = { copy(item.password, T("Wachtwoord", "Password")) }) {
-                                Icon(Icons.Default.ContentCopy, T("Kopieer wachtwoord", "Copy password"))
-                            }
-                        },
-                        modifier = Modifier.clickable { selected = item },
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                }
-            }
-        }
-    }
-
-    selected?.let { item ->
-        AlertDialog(
-            onDismissRequest = { selected = null },
-            title = { Text(item.title) },
-            text = {
-                Column {
-                    if (item.username.isNotEmpty()) Text(item.username, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (item.url.isNotEmpty()) Text(item.url, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
-                    Spacer(Modifier.height(8.dp))
-                    ActionRow(Icons.Default.Person, T("Kopieer gebruikersnaam", "Copy username")) {
-                        copy(item.username, T("Gebruikersnaam", "Username")); selected = null
-                    }
-                    ActionRow(Icons.Default.ContentCopy, T("Kopieer wachtwoord", "Copy password")) {
-                        copy(item.password, T("Wachtwoord", "Password")); selected = null
-                    }
-                    if (item.url.isNotEmpty()) {
-                        ActionRow(Icons.AutoMirrored.Filled.OpenInNew, T("Open website", "Open website")) {
-                            openUrl(context, item.url); selected = null
-                        }
-                    }
-                    ActionRow(Icons.Default.Edit, T("Bewerken", "Edit")) { selected = null; vm.showEdit(item.uuid) }
-                    ActionRow(Icons.Default.Delete, T("Verwijderen", "Delete")) { selected = null; confirmDelete = item }
-                }
-            },
-            confirmButton = { TextButton(onClick = { selected = null }) { Text(T("Sluiten", "Close")) } },
-        )
-    }
-    confirmDelete?.let { item ->
-        AlertDialog(
-            onDismissRequest = { confirmDelete = null },
-            title = { Text(T("Verwijderen?", "Delete?")) },
-            text = { Text(T("'${item.title}' verwijderen? Dit geldt ook op je andere apparaten.",
-                "Delete '${item.title}'? This also applies to your other devices.")) },
-            confirmButton = { TextButton(onClick = { confirmDelete = null; vm.delete(item.uuid) }) { Text(T("Verwijderen", "Delete")) } },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text(T("Annuleren", "Cancel")) } },
-        )
-    }
-    if (generator) GeneratorDialog(onClose = { generator = false }, onUse = null, onCopy = { copy(it, T("Wachtwoord", "Password")) })
-}
-
-@Composable
-private fun ActionRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.width(16.dp))
-        Text(text)
-    }
-}
-
-private fun openUrl(context: android.content.Context, url: String) {
-    val full = if (url.contains("://")) url else "https://$url"
-    val uri = Uri.parse(full)
-    if (uri.scheme !in setOf("http", "https")) return
-    try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-    } catch (_: Exception) {
-    }
-}
-
-// ------------------------------------------------------------------ bewerken
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun EditScreen(vm: MainViewModel, state: UiState, uuid: UUID?) {
-    val existing = remember(uuid) { uuid?.let(vm::entry) }
-    var title by rememberSaveable { mutableStateOf(existing?.title ?: "") }
-    var username by rememberSaveable { mutableStateOf(existing?.username ?: "") }
-    var password by remember { mutableStateOf(existing?.password ?: Generator.generate()) }
-    var url by rememberSaveable { mutableStateOf(existing?.url ?: "") }
-    var error by remember { mutableStateOf("") }
-    var generator by remember { mutableStateOf(false) }
-    BackHandler { vm.showEntries() }
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(if (uuid == null) T("Nieuw item", "New item") else T("Item bewerken", "Edit item")) },
-                navigationIcon = { IconButton(onClick = vm::showEntries) { Icon(Icons.AutoMirrored.Filled.ArrowBack, T("Terug", "Back")) } },
-            )
-        },
-    ) { padding ->
-        Column(
-            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            OutlinedTextField(title, { title = it; error = "" }, label = { Text(T("Titel", "Title")) },
-                placeholder = { Text(T("Bijvoorbeeld: Bank, Gmail, Netflix", "For example: Bank, Gmail, Netflix")) },
-                singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(username, { username = it }, label = { Text(T("Gebruikersnaam", "Username")) },
-                singleLine = true, modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false))
-            PasswordField(password, { password = it }, T("Wachtwoord", "Password"), trailingExtra = {
-                IconButton(onClick = { generator = true }) { Icon(Icons.Default.Autorenew, T("Genereer", "Generate")) }
-            })
-            StrengthMeter(password)
-            OutlinedTextField(url, { url = it }, label = { Text(T("Website", "Website")) }, singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
-            ErrorText(error.ifEmpty { state.error })
-            Button(onClick = {
-                if (title.isBlank()) {
-                    error = T("Geef het item een titel.", "Give the item a title.")
-                } else {
-                    val fixedUrl = url.trim().let { if (it.isNotEmpty() && !it.contains("://")) "https://$it" else it }
-                    vm.save(uuid, title.trim(), username.trim(), password, fixedUrl)
-                }
-            }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text(T("Opslaan", "Save")) }
-        }
-    }
-    if (generator) GeneratorDialog(onClose = { generator = false }, onUse = { password = it; generator = false }, onCopy = null)
-}
-
 // ------------------------------------------------------------------ generator
 
 @Composable
-private fun GeneratorDialog(onClose: () -> Unit, onUse: ((String) -> Unit)?, onCopy: ((String) -> Unit)?) {
+internal fun GeneratorDialog(onClose: () -> Unit, onUse: ((String) -> Unit)?, onCopy: ((String) -> Unit)?) {
     var length by remember { mutableIntStateOf(20) }
     var symbols by remember { mutableStateOf(true) }
     var digits by remember { mutableStateOf(true) }
@@ -761,10 +596,17 @@ private fun GeneratorDialog(onClose: () -> Unit, onUse: ((String) -> Unit)?, onC
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsScreen(vm: MainViewModel) {
+private fun SettingsScreen(vm: MainViewModel, state: UiState) {
+    val context = LocalContext.current
     var autolock by remember { mutableIntStateOf(vm.prefs.autolockMinutes) }
     var clipboard by remember { mutableIntStateOf(vm.prefs.clipboardSeconds) }
     var days by remember { mutableIntStateOf(vm.prefs.biometricDays) }
+    var autofillOn by remember { mutableStateOf(AutofillSetup.isEnabled(context)) }
+    val favorite = state.recent.firstOrNull { it.uri == state.vaultUri }?.favorite == true
+    LifecycleResumeEffect(Unit) {
+        autofillOn = AutofillSetup.isEnabled(context)
+        onPauseOrDispose { }
+    }
     BackHandler { vm.showEntries() }
     Scaffold(
         topBar = {
@@ -774,21 +616,79 @@ private fun SettingsScreen(vm: MainViewModel) {
             )
         },
     ) { padding ->
-        Column(Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SectionTitle(T("Beveiliging", "Security"))
             Text(T("Vergrendelen na ", "Lock after ") +
                 (if (autolock == 0) T("direct", "immediately") else "$autolock min") +
                 T(" in de achtergrond", " in the background"))
             Slider(autolock.toFloat(), { autolock = it.toInt(); vm.prefs.autolockMinutes = autolock }, valueRange = 0f..30f, steps = 29)
             Text(T("Klembord wissen na ", "Clear clipboard after ") + "$clipboard s")
             Slider(clipboard.toFloat(), { clipboard = it.toInt(); vm.prefs.clipboardSeconds = clipboard }, valueRange = 10f..120f)
-            Text(T("Hoofdwachtwoord vragen na ", "Ask master password after ") + days + T(" dagen", " days"))
-            Slider(days.toFloat(), { days = it.toInt(); vm.prefs.biometricDays = days }, valueRange = 1f..30f, steps = 28)
-            HorizontalDivider()
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text(T("Nooit om het hoofdwachtwoord vragen", "Never ask for the master password"))
+                    Text(T("Alleen nog je vingerafdruk. Het noodblad blijft je enige reserve: bewaar het goed.",
+                        "Only your fingerprint. The emergency sheet remains your only backup: keep it safe."),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = days == 0, onCheckedChange = { never ->
+                    if (never) {
+                        if (days > 0) vm.prefs.biometricDaysLast = days
+                        days = 0
+                    } else {
+                        days = vm.prefs.biometricDaysLast.coerceIn(1, 30)
+                    }
+                    vm.prefs.biometricDays = days
+                })
+            }
+            if (days > 0) {
+                Text(T("Hoofdwachtwoord vragen na ", "Ask master password after ") + days + T(" dagen", " days"))
+                Slider(days.toFloat(), { days = it.toInt().coerceAtLeast(1); vm.prefs.biometricDays = days },
+                    valueRange = 1f..30f, steps = 28)
+            }
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            SectionTitle(T("Inloggegevens invullen", "Fill in login details"))
+            Text(
+                if (autofillOn) T("NVict Pass vult inlogvelden in apps en browsers in, en biedt aan nieuwe inloggegevens op te slaan.",
+                    "NVict Pass fills login fields in apps and browsers, and offers to save new login details.")
+                else T("Zet NVict Pass aan als invuldienst om inlogvelden in apps en browsers automatisch in te vullen en nieuwe inloggegevens op te slaan.",
+                    "Turn on NVict Pass as autofill service to fill login fields in apps and browsers and to save new login details."),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (autofillOn) {
+                Text(T("✓ Ingeschakeld", "✓ Enabled"), color = NVictColors.Success, fontWeight = FontWeight.SemiBold)
+            } else {
+                Button(onClick = { AutofillSetup.request(context) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(T("Invuldienst inschakelen", "Turn on autofill service"))
+                }
+            }
+            Text(T("In Chrome ook: Chrome › Instellingen › Automatisch invullen-services › Automatisch invullen via een andere service.",
+                "In Chrome also: Chrome › Settings › Autofill services › Autofill using another service."),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            SectionTitle(T("Deze database", "This database"))
+            Text(state.vaultName, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()
+                .clickable { vm.setFavorite(state.vaultUri, !favorite) }) {
+                Text(T("Favoriet op het beginscherm", "Favourite on the start screen"), modifier = Modifier.weight(1f))
+                Switch(checked = favorite, onCheckedChange = { vm.setFavorite(state.vaultUri, it) })
+            }
+            OutlinedButton(onClick = vm::showChangePassword, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Key, null)
+                Spacer(Modifier.width(8.dp))
+                Text(T("Hoofdwachtwoord wijzigen", "Change master password"))
+            }
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Text("NVict Pass ${nl.nvict.pass.BuildConfig.VERSION_NAME}", fontWeight = FontWeight.SemiBold)
             Text(T("Open source (GPL-3.0). KeePass-formaat (KDBX 4). www.nvict.nl",
                 "Open source (GPL-3.0). KeePass format (KDBX 4). www.nvict.nl"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            val context = LocalContext.current
             Row {
                 TextButton(onClick = { openUrl(context, LEGAL_URL + "privacy.html") }) {
                     Text(T("Privacyverklaring", "Privacy statement"))
@@ -800,3 +700,73 @@ private fun SettingsScreen(vm: MainViewModel) {
 }
 
 private const val LEGAL_URL = "https://www.nvict.nl/software/NVict_Pass/"
+
+@Composable
+internal fun SectionTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.SemiBold)
+}
+
+// ------------------------------------------------------------------ hoofdwachtwoord wijzigen
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChangePasswordScreen(vm: MainViewModel, state: UiState) {
+    val context = LocalContext.current
+    var current by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var repeat by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    BackHandler { vm.showSettings() }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(T("Hoofdwachtwoord wijzigen", "Change master password")) },
+                navigationIcon = { IconButton(onClick = vm::showSettings) { Icon(Icons.AutoMirrored.Filled.ArrowBack, T("Terug", "Back")) } },
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (state.passwordChanged) {
+                Notice(T("Het hoofdwachtwoord is gewijzigd. Op je andere apparaten vraagt NVict Pass de volgende keer het nieuwe wachtwoord. " +
+                    "Schrijf het nieuwe wachtwoord op een nieuw noodblad en vernietig het oude.",
+                    "The master password has been changed. On your other devices NVict Pass will ask for the new password next time. " +
+                        "Write the new password on a new emergency sheet and destroy the old one."), NVictColors.Success)
+                Button(onClick = {
+                    val activity = context as? Activity ?: return@Button
+                    val recent = state.recent.firstOrNull { it.uri == state.vaultUri }
+                    val uri = Uri.parse(state.vaultUri)
+                    val location = Vault.displayName(context, uri) + " (" + (uri.authority ?: "") + ")"
+                    val keyName = recent?.keyfileUri?.takeIf { it.isNotEmpty() }?.let { Vault.displayName(context, Uri.parse(it)) }
+                    EmergencySheet.print(activity, EmergencySheet.html(state.vaultName, location, keyName, null))
+                }, modifier = Modifier.fillMaxWidth()) { Text(T("Nieuw noodblad afdrukken", "Print new emergency sheet")) }
+                OutlinedButton(onClick = vm::showEntries, modifier = Modifier.fillMaxWidth()) { Text(T("Klaar", "Done")) }
+                return@Column
+            }
+            Notice(T("Het sleutelbestand (als je dat gebruikt) blijft hetzelfde. Er is geen 'wachtwoord vergeten': " +
+                "schrijf het nieuwe wachtwoord daarna op een nieuw noodblad.",
+                "The key file (if you use one) stays the same. There is no 'forgot password': " +
+                    "write the new password on a new emergency sheet afterwards."))
+            PasswordField(current, { current = it; error = "" }, T("Huidig hoofdwachtwoord", "Current master password"))
+            PasswordField(password, { password = it; error = "" }, T("Nieuw hoofdwachtwoord", "New master password"))
+            StrengthMeter(password)
+            PasswordField(repeat, { repeat = it; error = "" }, T("Herhaal het nieuwe hoofdwachtwoord", "Repeat the new master password"))
+            ErrorText(error.ifEmpty { state.error })
+            Button(onClick = {
+                error = when {
+                    password != repeat -> T("De twee nieuwe wachtwoorden zijn niet gelijk.", "The two new passwords do not match.")
+                    password == current -> T("Het nieuwe wachtwoord is gelijk aan het huidige.", "The new password is the same as the current one.")
+                    Strength.score(password) < Strength.MASTER_MIN -> T("Dit wachtwoord is te zwak. Kies een langer wachtwoord (minimaal 'Sterk').",
+                        "This password is too weak. Choose a longer password (at least 'Strong').")
+                    else -> ""
+                }
+                if (error.isEmpty()) vm.changePassword(current, password)
+            }, enabled = !state.busy && current.isNotEmpty() && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                Text(T("Wijzigen", "Change"))
+            }
+        }
+    }
+}

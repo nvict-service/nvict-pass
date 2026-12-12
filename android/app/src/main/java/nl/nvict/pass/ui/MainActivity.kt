@@ -41,11 +41,6 @@ class MainActivity : FragmentActivity() {
         viewModel.onForeground()
     }
 
-    override fun onStop() {
-        super.onStop()
-        viewModel.onBackground()
-    }
-
     override fun onDestroy() {
         if (viewModel.biometricPrompt != null) viewModel.biometricPrompt = null
         super.onDestroy()

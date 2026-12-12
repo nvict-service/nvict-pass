@@ -3,6 +3,8 @@ package nl.nvict.pass.ui
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -10,22 +12,25 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import nl.nvict.pass.data.CustomField
 import nl.nvict.pass.data.EntryItem
+import nl.nvict.pass.data.GroupItem
 import nl.nvict.pass.data.KeyChangedElsewhereException
 import nl.nvict.pass.data.Keyfile
 import nl.nvict.pass.data.NotADatabaseException
 import nl.nvict.pass.data.Prefs
 import nl.nvict.pass.data.RecentDatabase
 import nl.nvict.pass.data.Secret
+import nl.nvict.pass.data.Session
 import nl.nvict.pass.data.Storage
 import nl.nvict.pass.data.StorageException
 import nl.nvict.pass.data.T
 import nl.nvict.pass.data.Vault
 import nl.nvict.pass.data.WrongKeyException
 import nl.nvict.pass.security.BiometricVault
+import java.io.File
 import java.util.UUID
 import javax.crypto.Cipher
 
@@ -34,15 +39,21 @@ sealed class Screen {
     data class Unlock(val uri: String) : Screen()
     data object Create : Screen()
     data object Entries : Screen()
+    data class Detail(val uuid: UUID) : Screen()
     data class Edit(val uuid: UUID?) : Screen()
     data object Settings : Screen()
+    data object ChangePassword : Screen()
 }
 
 data class UiState(
     val screen: Screen = Screen.Start,
     val recent: List<RecentDatabase> = emptyList(),
     val vaultName: String = "",
+    val vaultUri: String = "",
     val entries: List<EntryItem> = emptyList(),
+    val groups: List<GroupItem> = emptyList(),
+    /** Groep die nu open is in de lijst; null = hoofdgroep. */
+    val currentGroup: UUID? = null,
     val busy: Boolean = false,
     val busyText: String = "",
     val error: String = "",
@@ -52,6 +63,8 @@ data class UiState(
     val biometricStatus: BiometricVault.Status = BiometricVault.Status.NONE,
     val biometricAvailable: Boolean = false,
     val useBiometric: Boolean = false,
+    /** Na een wachtwoordwijziging: aanbieden om een nieuw noodblad af te drukken. */
+    val passwordChanged: Boolean = false,
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -60,15 +73,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(UiState(recent = prefs.recent()))
     val state: StateFlow<UiState> = _state
 
-    private var vault: Vault? = null
-    private val lock = Mutex()
-    private var backgroundSince = 0L
+    private val vault: Vault? get() = Session.vault
+    private var seenVersion = -1
 
     /** Wordt door de activiteit gezet om biometrie te tonen (heeft een FragmentActivity nodig). */
     var biometricPrompt: ((cipher: Cipher, title: String, onSuccess: (Cipher) -> Unit) -> Unit)? = null
 
     init {
-        prefs.recent().firstOrNull()?.let { showUnlock(it.uri) }
+        val open = vault
+        if (open != null) {
+            showOpened(open)
+        } else {
+            prefs.recent().firstOrNull()?.let { showUnlock(it.uri) }
+        }
+        viewModelScope.launch {
+            Session.version.collect { version ->
+                if (version == seenVersion) return@collect
+                seenVersion = version
+                syncWithSession()
+            }
+        }
     }
 
     private fun update(block: UiState.() -> UiState) {
@@ -77,22 +101,58 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearMessage() = update { copy(message = "") }
 
+    /** Iets anders (vergrendeltimer, invuldienst) heeft de database geopend, gewijzigd of gesloten. */
+    private fun syncWithSession() {
+        val open = vault
+        val screen = _state.value.screen
+        when {
+            open == null && screen.needsVault() -> {
+                val uri = _state.value.vaultUri
+                update { copy(entries = emptyList(), groups = emptyList(), vaultName = "") }
+                if (uri.isNotEmpty()) showUnlock(uri) else showStart()
+            }
+            open == null -> Unit
+            screen is Screen.Unlock && screen.uri == open.uri.toString() -> showOpened(open)
+            screen.needsVault() -> update {
+                copy(entries = open.entries(), groups = open.groups(), vaultName = open.name, vaultUri = open.uri.toString())
+            }
+        }
+    }
+
+    private fun Screen.needsVault() = this is Screen.Entries || this is Screen.Detail || this is Screen.Edit ||
+        this is Screen.Settings || this is Screen.ChangePassword
+
     // ------------------------------------------------------------- navigatie
 
     fun showStart() = update { copy(screen = Screen.Start, recent = prefs.recent(), error = "") }
 
     fun showCreate() = update { copy(screen = Screen.Create, error = "") }
 
-    fun showSettings() = update { copy(screen = Screen.Settings) }
+    fun showSettings() = update { copy(screen = Screen.Settings, error = "") }
 
-    fun showEntries() = update { copy(screen = Screen.Entries) }
+    fun showEntries() = update { copy(screen = Screen.Entries, error = "") }
+
+    fun showDetail(uuid: UUID) = update { copy(screen = Screen.Detail(uuid), error = "") }
 
     fun showEdit(uuid: UUID?) = update { copy(screen = Screen.Edit(uuid), error = "") }
+
+    fun showChangePassword() = update { copy(screen = Screen.ChangePassword, error = "", passwordChanged = false) }
+
+    fun openGroup(uuid: UUID?) = update { copy(currentGroup = uuid) }
+
+    /** Eén groep omhoog; false als je al in de hoofdgroep staat. */
+    fun groupUp(): Boolean {
+        val current = _state.value.currentGroup ?: return false
+        val parent = _state.value.groups.firstOrNull { it.uuid == current }?.parent
+        val root = vault?.rootUuid
+        update { copy(currentGroup = if (parent == root) null else parent) }
+        return true
+    }
 
     fun showUnlock(uri: String) {
         val recent = prefs.find(uri)
         val available = BiometricVault.available(context)
-        var status = if (available) BiometricVault.status(context, uri, prefs.biometricDays) else BiometricVault.Status.NONE
+        val status = if (available) BiometricVault.status(context, uri, prefs.biometricDays) else BiometricVault.Status.NONE
         if (status == BiometricVault.Status.EXPIRED) BiometricVault.forget(context, uri)
         update {
             copy(
@@ -102,7 +162,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 unlockKeyfileName = recent?.keyfileUri?.takeIf { it.isNotEmpty() }
                     ?.let { Vault.displayName(context, Uri.parse(it)) } ?: "",
                 biometricAvailable = available,
-                biometricStatus = status,
+                biometricStatus = if (status == BiometricVault.Status.EXPIRED) BiometricVault.Status.NONE else status,
                 useBiometric = recent?.useBiometric ?: available,
             )
         }
@@ -110,7 +170,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setUseBiometric(value: Boolean) = update { copy(useBiometric = value) }
 
-    // ------------------------------------------------------------- bestanden kiezen
+    // ------------------------------------------------------------- databases
+
+    fun databaseChosen(uri: Uri) {
+        persist(uri, write = true)
+        switchTo(uri.toString())
+    }
+
+    /** Naar een andere database: de open database wordt eerst vergrendeld. */
+    fun switchTo(uri: String) {
+        if (vault?.uri?.toString() == uri) {
+            showEntries()
+            return
+        }
+        closeSession()
+        update { copy(currentGroup = null) }
+        showUnlock(uri)
+    }
+
+    fun setFavorite(uri: String, favorite: Boolean) {
+        prefs.setFavorite(uri, favorite)
+        update { copy(recent = prefs.recent()) }
+    }
 
     fun persist(uri: Uri, write: Boolean) {
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or (if (write) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
@@ -119,11 +200,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } catch (_: SecurityException) {
             // Sommige apps geven geen blijvende toegang; dan werkt het tot de app sluit
         }
-    }
-
-    fun databaseChosen(uri: Uri) {
-        persist(uri, write = true)
-        showUnlock(uri.toString())
     }
 
     fun keyfileChosen(uri: Uri) {
@@ -218,31 +294,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun unlockWithSecret(uri: String, secret: Secret) {
-        val screen = Screen.Unlock(uri)
-        run {
-            val recent = prefs.find(screen.uri)
-            runBusy(T("Bezig met ontgrendelen…", "Unlocking…")) {
-                try {
-                    val opened = Vault.open(context, Uri.parse(screen.uri), secret)
-                    withContext(Dispatchers.Main) { onOpened(opened, recent?.keyfileUri ?: "", true) }
-                } catch (e: WrongKeyException) {
-                    BiometricVault.forget(context, screen.uri)
-                    update {
-                        copy(
-                            biometricStatus = BiometricVault.Status.NONE,
-                            error = T("Het hoofdwachtwoord is gewijzigd (misschien op een ander apparaat). Ontgrendel met het nieuwe wachtwoord.",
-                                "The master password has changed (perhaps on another device). Unlock with the new password."),
-                        )
-                    }
+        val recent = prefs.find(uri)
+        runBusy(T("Bezig met ontgrendelen…", "Unlocking…")) {
+            try {
+                val opened = Vault.open(context, Uri.parse(uri), secret)
+                withContext(Dispatchers.Main) { onOpened(opened, recent?.keyfileUri ?: "", true) }
+            } catch (e: WrongKeyException) {
+                BiometricVault.forget(context, uri)
+                update {
+                    copy(
+                        biometricStatus = BiometricVault.Status.NONE,
+                        error = T("Het hoofdwachtwoord is gewijzigd (misschien op een ander apparaat). Ontgrendel met het nieuwe wachtwoord.",
+                            "The master password has changed (perhaps on another device). Unlock with the new password."),
+                    )
                 }
             }
         }
     }
 
     private fun onOpened(opened: Vault, keyfileUri: String, useBiometric: Boolean) {
-        vault = opened
         prefs.remember(RecentDatabase(opened.uri.toString(), opened.name, keyfileUri, useBiometric))
-        update { copy(screen = Screen.Entries, vaultName = opened.name, entries = opened.entries(), recent = prefs.recent(), error = "") }
+        Session.open(context, opened)
+        showOpened(opened)
+    }
+
+    private fun showOpened(opened: Vault) {
+        update {
+            copy(screen = Screen.Entries, vaultName = opened.name, vaultUri = opened.uri.toString(),
+                entries = opened.entries(), groups = opened.groups(), recent = prefs.recent(), error = "")
+        }
     }
 
     // ------------------------------------------------------------- nieuwe database
@@ -259,6 +339,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val secret = Secret(password, keyfile)
             val created = Vault.create(context, target, name, secret)
             withContext(Dispatchers.Main) {
+                closeSession()
+                update { copy(currentGroup = null) }
                 onOpened(created, keyfileTarget?.toString() ?: "", useBiometric)
                 if (useBiometric && BiometricVault.available(context)) enrollBiometric(target.toString(), secret)
             }
@@ -269,12 +351,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun entry(uuid: UUID): EntryItem? = vault?.get(uuid)
 
-    fun save(uuid: UUID?, title: String, username: String, password: String, url: String) {
+    fun save(uuid: UUID?, title: String, username: String, password: String, url: String,
+             notes: String, fields: List<CustomField>, group: UUID?) {
         val v = vault ?: return
         runBusy(T("Opslaan…", "Saving…")) {
-            if (uuid == null) v.add(title, username, password, url) else v.update(uuid, title, username, password, url)
+            val id = if (uuid == null) v.add(group, title, username, password, url, notes, fields)
+            else { v.update(uuid, title, username, password, url, notes, fields, group); uuid }
             withContext(Dispatchers.Main) {
-                update { copy(screen = Screen.Entries, entries = v.entries(), message = T("Opgeslagen.", "Saved.")) }
+                refreshLists(v)
+                update { copy(screen = Screen.Detail(id), message = T("Opgeslagen.", "Saved.")) }
             }
         }
     }
@@ -284,23 +369,134 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         runBusy(T("Opslaan…", "Saving…")) {
             v.delete(uuid)
             withContext(Dispatchers.Main) {
-                update { copy(screen = Screen.Entries, entries = v.entries(), message = T("Verwijderd.", "Deleted.")) }
+                refreshLists(v)
+                update { copy(screen = Screen.Entries, message = T("Verwijderd.", "Deleted.")) }
             }
         }
     }
+
+    // ------------------------------------------------------------- groepen
+
+    fun addGroup(name: String) {
+        val v = vault ?: return
+        val parent = _state.value.currentGroup
+        runBusy(T("Opslaan…", "Saving…")) {
+            v.addGroup(parent, name)
+            withContext(Dispatchers.Main) { refreshLists(v); update { copy(message = T("Groep gemaakt.", "Group created.")) } }
+        }
+    }
+
+    fun renameGroup(uuid: UUID, name: String) {
+        val v = vault ?: return
+        runBusy(T("Opslaan…", "Saving…")) {
+            v.renameGroup(uuid, name)
+            withContext(Dispatchers.Main) { refreshLists(v) }
+        }
+    }
+
+    fun moveGroup(uuid: UUID, parent: UUID) {
+        val v = vault ?: return
+        runBusy(T("Opslaan…", "Saving…")) {
+            v.moveGroup(uuid, parent)
+            withContext(Dispatchers.Main) { refreshLists(v) }
+        }
+    }
+
+    fun deleteGroup(uuid: UUID) {
+        val v = vault ?: return
+        runBusy(T("Opslaan…", "Saving…")) {
+            val ok = v.deleteGroup(uuid)
+            withContext(Dispatchers.Main) {
+                refreshLists(v)
+                if (ok) {
+                    if (_state.value.currentGroup == uuid) groupUp()
+                    update { copy(message = T("Groep verwijderd.", "Group deleted.")) }
+                } else {
+                    update { copy(message = T("Alleen een lege groep kan worden verwijderd. Verplaats of verwijder eerst wat erin staat.",
+                        "Only an empty group can be deleted. Move or delete its contents first.")) }
+                }
+            }
+        }
+    }
+
+    private fun refreshLists(v: Vault) {
+        update { copy(entries = v.entries(), groups = v.groups(), vaultName = v.name) }
+        seenVersion = Session.version.value + 1 // eigen wijziging: niet nog eens verwerken
+        Session.changed()
+    }
+
+    /** Database sluiten zonder dat [syncWithSession] er nog op reageert (wij kiezen zelf het volgende scherm). */
+    private fun closeSession() {
+        if (vault == null) return
+        seenVersion = Session.version.value + 1
+        Session.close(context)
+    }
+
+    // ------------------------------------------------------------- bijlagen
+
+    /** Bijlage als tijdelijk bestand openen met een app naar keuze (gewist bij vergrendelen). */
+    fun openAttachment(entry: UUID, name: String, onReady: (Intent) -> Unit) {
+        val v = vault ?: return
+        runBusy(T("Bijlage openen…", "Opening attachment…")) {
+            val data = v.attachment(entry, name) ?: throw StorageException(T("Bijlage niet gevonden.", "Attachment not found."))
+            val dir = File(Session.attachmentDir(context), entry.toString()).apply { mkdirs() }
+            val file = File(dir, name.replace(Regex("""[\\/:*?"<>|]"""), "_").ifBlank { "bijlage" })
+            file.writeBytes(data)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+            val ext = file.extension.lowercase()
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            withContext(Dispatchers.Main) { onReady(Intent.createChooser(intent, name)) }
+        }
+    }
+
+    /** Bijlage opslaan op een plek die de gebruiker kiest. */
+    fun saveAttachment(entry: UUID, name: String, target: Uri) {
+        val v = vault ?: return
+        runBusy(T("Opslaan…", "Saving…")) {
+            val data = v.attachment(entry, name) ?: throw StorageException(T("Bijlage niet gevonden.", "Attachment not found."))
+            Storage.write(context, target, data)
+            update { copy(message = T("Bijlage opgeslagen.", "Attachment saved.")) }
+        }
+    }
+
+    // ------------------------------------------------------------- hoofdwachtwoord wijzigen
+
+    fun changePassword(current: String, newPassword: String) {
+        val v = vault ?: return
+        val uri = v.uri.toString()
+        val keyfileUri = prefs.find(uri)?.keyfileUri ?: ""
+        runBusy(T("Hoofdwachtwoord wijzigen…", "Changing master password…")) {
+            val keyfile = if (keyfileUri.isNotEmpty()) Storage.read(context, Uri.parse(keyfileUri)) else null
+            if (!v.matches(Secret(current, keyfile))) {
+                update { copy(error = T("Het huidige hoofdwachtwoord klopt niet.", "The current master password is not correct.")) }
+                return@runBusy
+            }
+            val secret = Secret(newPassword, keyfile)
+            v.changePassword(secret)
+            BiometricVault.forget(context, uri)
+            withContext(Dispatchers.Main) {
+                refreshLists(v)
+                update { copy(passwordChanged = true, message = T("Het hoofdwachtwoord is gewijzigd.", "The master password has been changed.")) }
+                if (prefs.find(uri)?.useBiometric == true && BiometricVault.available(context)) enrollBiometric(uri, secret)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- synchroniseren
 
     fun refresh(showResult: Boolean = false) {
         val v = vault ?: return
         if (_state.value.busy) return
         viewModelScope.launch(Dispatchers.IO) {
-            lock.withLock {
+            Session.lock.withLock {
                 try {
                     val result = v.refresh()
                     withContext(Dispatchers.Main) {
                         if (vault === v) {
+                            refreshLists(v)
                             update {
                                 copy(
-                                    entries = v.entries(),
                                     message = when {
                                         result?.changed == true -> T("Wijzigingen van een ander apparaat zijn opgehaald.", "Changes from another device were loaded.")
                                         showResult -> T("Alles is bijgewerkt.", "Everything is up to date.")
@@ -320,7 +516,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun keyChanged() {
-        lockVault()
+        val uri = vault?.uri?.toString() ?: _state.value.vaultUri
+        closeSession()
+        if (uri.isNotEmpty()) {
+            BiometricVault.forget(context, uri)
+            showUnlock(uri)
+        }
         update {
             copy(error = T("Het hoofdwachtwoord van deze database is op een ander apparaat gewijzigd. Ontgrendel met het nieuwe wachtwoord.",
                 "The master password of this database was changed on another device. Unlock with the new password."))
@@ -330,27 +531,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ------------------------------------------------------------- vergrendelen
 
     fun lockVault() {
-        val uri = vault?.uri?.toString()
-        vault = null
-        update { copy(entries = emptyList(), vaultName = "") }
-        if (uri != null) showUnlock(uri) else showStart()
+        val uri = vault?.uri?.toString() ?: _state.value.vaultUri
+        closeSession()
+        update { copy(entries = emptyList(), groups = emptyList(), vaultName = "", currentGroup = null) }
+        if (uri.isNotEmpty()) showUnlock(uri) else showStart()
     }
 
-    fun onBackground() {
-        backgroundSince = System.currentTimeMillis()
-    }
-
+    /** Terug in beeld: kijken of een ander apparaat iets heeft gewijzigd. */
     fun onForeground() {
-        if (vault != null && backgroundSince > 0) {
-            val minutes = prefs.autolockMinutes
-            val away = System.currentTimeMillis() - backgroundSince
-            if (minutes == 0 || away > minutes * 60_000L) {
-                lockVault()
-            } else {
-                refresh()
-            }
-        }
-        backgroundSince = 0
+        if (vault != null) refresh()
     }
 
     // ------------------------------------------------------------- hulp
@@ -359,7 +548,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.busy) return
         update { copy(busy = true, busyText = text, error = "") }
         viewModelScope.launch(Dispatchers.IO) {
-            lock.withLock {
+            Session.lock.withLock {
                 try {
                     job()
                 } catch (e: WrongKeyException) {

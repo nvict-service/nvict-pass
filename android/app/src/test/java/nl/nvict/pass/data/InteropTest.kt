@@ -8,6 +8,7 @@ import app.keemobile.kotpass.database.decode
 import app.keemobile.kotpass.database.encode
 import app.keemobile.kotpass.database.modifiers.modifyEntry
 import app.keemobile.kotpass.database.modifiers.modifyParentGroup
+import app.keemobile.kotpass.database.modifiers.moveEntry
 import app.keemobile.kotpass.database.modifiers.removeEntry
 import app.keemobile.kotpass.errors.CryptoError
 import app.keemobile.kotpass.models.Entry
@@ -121,6 +122,24 @@ class InteropTest {
         // De pc haalt de wijziging van de telefoon op: Mail moet daar ook verdwijnen
         val back = Merge.merge(open(pcFile), merged)
         assertEquals(listOf("Bank", "Van pc", "Van telefoon"), titles(back.database.content.group))
+    }
+
+    @Test
+    fun moveToGroupTravelsToOtherDevice() {
+        val original = resource("windows.kdbx")
+        var pc = open(original)
+        val folder = Group(uuid = UUID.randomUUID(), name = "Werk")
+        pc = pc.modifyParentGroup { copy(groups = groups + folder) }
+        val bank = pc.content.group.entries.first { it.fields.title?.content == "Bank" }.uuid
+        pc = pc.moveEntry(bank, folder.uuid)
+        val pcFile = encode(pc)
+
+        val phone = open(original)
+        val result = Merge.merge(phone, open(pcFile))
+        val merged = open(encode(result.database))
+        val werk = merged.content.group.groups.first { it.uuid == folder.uuid }
+        assertEquals(listOf("Bank"), werk.entries.map { it.fields.title?.content })
+        assertTrue(merged.content.group.entries.none { it.uuid == bank })
     }
 
     @Test

@@ -26,7 +26,7 @@ import javax.crypto.spec.GCMParameterSpec
  * Het wachtwoord (en sleutelbestand) wordt versleuteld met een sleutel in de Android Keystore
  * (hardware). Die sleutel is alleen te gebruiken direct na een geslaagde biometrische controle
  * en wordt ongeldig zodra er een vingerafdruk wordt toegevoegd. Na het ingestelde aantal
- * dagen is de koppeling verlopen en vraagt de app weer het hoofdwachtwoord.
+ * dagen is de koppeling verlopen en vraagt de app weer het hoofdwachtwoord (0 dagen = nooit).
  */
 object BiometricVault {
     private const val KEY_ALIAS = "nvict_pass_biometric"
@@ -44,6 +44,7 @@ object BiometricVault {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(id(uri), null)
             ?: return Status.NONE
         val created = try { JSONObject(raw).getLong("created") } catch (_: Exception) { return Status.NONE }
+        if (days <= 0) return Status.VALID // "Nooit": het hoofdwachtwoord wordt niet meer gevraagd
         val ageDays = (System.currentTimeMillis() - created) / 86_400_000.0
         return if (ageDays > days) Status.EXPIRED else Status.VALID
     }
