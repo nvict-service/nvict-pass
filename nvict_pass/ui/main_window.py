@@ -114,6 +114,7 @@ class MainWindow(QMainWindow):
         vp.menuAction.connect(self._menu)
         vp.favoriteRequested.connect(self._pin_entry)
         vp.historyRequested.connect(self._history)
+        vp.passkeyRemoveRequested.connect(self._remove_passkey)
         vp.sortChanged.connect(self._sort_changed)
 
         self.autolock_timer = QTimer(self)
@@ -736,6 +737,19 @@ class MainWindow(QMainWindow):
         self._run(self.vault.set_favorite, uid, favorite, on_done=lambda _: self._show_vault(uid),
                   busy_text=T("Opslaan…", "Saving…"))
 
+    def _remove_passkey(self, uid: str):
+        if not self.vault or self._busy or not uid:
+            return
+        entry = self.vault.get(uid)
+        if QMessageBox.question(self, T("Passkey weghalen", "Remove passkey"), T(
+                f"De passkey voor {entry.passkey_rp} uit '{entry.title}' halen? Je kunt dan niet meer met deze passkey "
+                "inloggen. De rest van het item blijft staan; via Geschiedenis kun je hem terugzetten.",
+                f"Remove the passkey for {entry.passkey_rp} from '{entry.title}'? You can then no longer sign in with this "
+                "passkey. The rest of the item stays; you can restore it via History.")) != QMessageBox.StandardButton.Yes:
+            return
+        self._run(self.vault.remove_passkey, uid, on_done=lambda _: (self._show_vault(uid), self._saved_message()),
+                  busy_text=T("Opslaan…", "Saving…"))
+
     def _sort_changed(self, sort: str):
         self.settings.sort = sort
         self.settings.save()
@@ -958,6 +972,18 @@ class MainWindow(QMainWindow):
         self.bring_to_front()
         dialog = dialogs.BrowserAssociateDialog(self, db_name)
         return dialog.name() if dialog.exec() else None
+
+    def ask_passkey_register(self, rp_id: str, username: str, candidates: list) -> str | None:
+        """Bevestiging voor een nieuwe passkey. Geeft "" (nieuw item), een item-UUID of None (geannuleerd)."""
+        self.bring_to_front()
+        dialog = dialogs.PasskeyRegisterDialog(self, rp_id, username, candidates)
+        return dialog.choice() if dialog.exec() else None
+
+    def ask_passkey_login(self, rp_id: str, found: list):
+        """Kiezen en bevestigen met welke passkey er wordt aangemeld; None = geannuleerd."""
+        self.bring_to_front()
+        dialog = dialogs.PasskeyLoginDialog(self, rp_id, found)
+        return dialog.chosen() if dialog.exec() else None
 
     def run_for_browser(self, fn, *args, on_done=None, on_error=None):
         self._run(fn, *args, on_done=on_done, on_error=on_error, busy_text=T("Opslaan…", "Saving…"))

@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+import html
 from datetime import datetime
 
 from PySide6.QtCore import QDate, QSize, Qt, QUrl
@@ -403,6 +404,95 @@ class EntryDialog(QDialog):
         d = self.expiry.date()
         # einde van de dag, lokale tijd
         return datetime(d.year(), d.month(), d.day(), 23, 59).astimezone()
+
+
+class PasskeyRegisterDialog(QDialog):
+    """Een website wil een passkey maken: opslaan als nieuw item of bij een bestaand item."""
+
+    def __init__(self, parent, rp_id: str, username: str, candidates: list):
+        super().__init__(parent)
+        self.setWindowTitle(T("Passkey opslaan", "Save passkey"))
+        self.setMinimumWidth(460)
+        layout = QVBoxLayout(self)
+        layout.addWidget(label(T("Passkey opslaan in NVict Pass?", "Save passkey in NVict Pass?"), "subtitle"))
+        who = f"<b>{html.escape(username)}</b> " if username else ""
+        layout.addWidget(label(T(f"{html.escape(rp_id)} wil een passkey maken {('voor ' + who) if who else ''}om voortaan "
+                                 "zonder wachtwoord in te loggen.",
+                                 f"{html.escape(rp_id)} wants to create a passkey {('for ' + who) if who else ''}so you can "
+                                 "sign in without a password from now on.")))
+        self.new_item = QRadioButton(T("Als nieuw item in de groep 'Passkeys'", "As a new item in the group 'Passkeys'"))
+        self.existing = QRadioButton(T("Toevoegen aan een bestaand item:", "Add to an existing item:"))
+        self.items = QComboBox()
+        for e in candidates:
+            extra = T(" (heeft al een passkey, wordt vervangen)", " (already has a passkey, will be replaced)") if e.passkey_rp else ""
+            self.items.addItem(f"{e.title}  ·  {e.username}{extra}", e.uuid)
+        layout.addWidget(self.new_item)
+        if candidates:
+            layout.addWidget(self.existing)
+            layout.addWidget(self.items)
+            same_user = next((i for i, e in enumerate(candidates) if username and e.username == username and not e.passkey_rp), None)
+            if same_user is not None:
+                self.items.setCurrentIndex(same_user)
+                self.existing.setChecked(True)
+            else:
+                self.new_item.setChecked(True)
+        else:
+            self.new_item.setChecked(True)
+        self.items.setEnabled(self.existing.isChecked())
+        self.existing.toggled.connect(self.items.setEnabled)
+        layout.addWidget(label(T("De passkey staat versleuteld in je kluis en werkt ook op je telefoon (NVict Pass, Android 14 "
+                                 "of nieuwer) en in KeePassXC.",
+                                 "The passkey is stored encrypted in your vault and also works on your phone (NVict Pass, "
+                                 "Android 14 or newer) and in KeePassXC."), "muted"))
+        row = QHBoxLayout()
+        row.addStretch(1)
+        cancel = QPushButton(T("Annuleren", "Cancel"))
+        cancel.clicked.connect(self.reject)
+        save = primary(QPushButton(T("Opslaan", "Save")))
+        save.clicked.connect(self.accept)
+        save.setDefault(True)
+        row.addWidget(cancel)
+        row.addWidget(save)
+        layout.addLayout(row)
+
+    def choice(self) -> str:
+        return (self.items.currentData() or "") if self.existing.isChecked() else ""
+
+
+class PasskeyLoginDialog(QDialog):
+    """Aanmelden met een passkey: kiezen (bij meer dan één) en bevestigen."""
+
+    def __init__(self, parent, rp_id: str, found: list):
+        super().__init__(parent)
+        self.setWindowTitle(T("Aanmelden met passkey", "Sign in with passkey"))
+        self.setMinimumWidth(420)
+        self._found = found
+        layout = QVBoxLayout(self)
+        layout.addWidget(label(T(f"Aanmelden bij {rp_id}", f"Sign in to {rp_id}"), "subtitle"))
+        layout.addWidget(label(T("Kies met welke passkey je wilt aanmelden:", "Choose which passkey to sign in with:")
+                               if len(found) > 1 else T("Met deze passkey:", "With this passkey:"), "muted"))
+        self.list = QListWidget()
+        for p in found:
+            item = QListWidgetItem(f"🔑  {p.username or T('(geen gebruikersnaam)', '(no username)')}   —   {p.title}")
+            self.list.addItem(item)
+        self.list.setCurrentRow(0)
+        self.list.itemDoubleClicked.connect(lambda _i: self.accept())
+        self.list.setMaximumHeight(min(60 + 30 * len(found), 260))
+        layout.addWidget(self.list)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        cancel = QPushButton(T("Annuleren", "Cancel"))
+        cancel.clicked.connect(self.reject)
+        ok = primary(QPushButton(T("Aanmelden", "Sign in")))
+        ok.clicked.connect(self.accept)
+        ok.setDefault(True)
+        row.addWidget(cancel)
+        row.addWidget(ok)
+        layout.addLayout(row)
+
+    def chosen(self):
+        row = self.list.currentRow()
+        return self._found[row] if 0 <= row < len(self._found) else None
 
 
 class HealthDialog(QDialog):
@@ -1000,11 +1090,13 @@ class BrowserDialog(QDialog):
             f"2. Installeer de extensie: <a href='{CHROME_STORE}'>Chrome</a> · <a href='{EDGE_STORE}'>Edge</a>.<br>"
             "3. Klik in de browser op het pictogram van de extensie en kies <b>Verbinden</b>. NVict Pass vraagt "
             "dan om een naam voor de koppeling.<br>"
+            "4. Voor <b>passkeys</b>: zet in de instellingen van de extensie <i>Passkeys inschakelen</i> aan.<br>"
             "NVict Pass moet open en ontgrendeld zijn om in te vullen.",
             "1. Turn on the integration below.<br>"
             f"2. Install the extension: <a href='{CHROME_STORE}'>Chrome</a> · <a href='{EDGE_STORE}'>Edge</a>.<br>"
             "3. In the browser, click the extension icon and choose <b>Connect</b>. NVict Pass then asks for a name "
-            "for the connection.<br>NVict Pass must be open and unlocked to fill in."))
+            "for the connection.<br>4. For <b>passkeys</b>: turn on <i>Enable passkeys</i> in the extension settings.<br>"
+            "NVict Pass must be open and unlocked to fill in."))
         layout.addWidget(steps)
         self.toggle = QCheckBox(T("Browserkoppeling aan", "Browser integration on"))
         self.toggle.setChecked(settings.browser_integration)

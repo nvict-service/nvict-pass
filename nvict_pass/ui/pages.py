@@ -287,6 +287,7 @@ class DetailPanel(QWidget):
     attachmentAction = Signal(str, str, int)  # actie (open/save/delete/add), uuid, bijlage-id
     favoriteRequested = Signal(str, bool)
     historyRequested = Signal(str)
+    passkeyRemoveRequested = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -331,6 +332,16 @@ class DetailPanel(QWidget):
         col.addLayout(head)
         if entry.tags:
             col.addWidget(label("🏷 " + "  ·  ".join(html.escape(t) for t in entry.tags), "muted"))
+        if entry.passkey_rp:
+            row = QHBoxLayout()
+            row.addWidget(label(T(f"🔑 Passkey voor <b>{html.escape(entry.passkey_rp)}</b>", f"🔑 Passkey for <b>{html.escape(entry.passkey_rp)}</b>")
+                                + (f" · {html.escape(entry.passkey_user)}" if entry.passkey_user else ""), "purple"), 1)
+            drop = QToolButton()
+            drop.setText(T("Weghalen…", "Remove…"))
+            drop.setToolTip(T("Alleen de passkey uit dit item halen", "Remove only the passkey from this item"))
+            drop.clicked.connect(lambda: self.passkeyRemoveRequested.emit(self._uid or ""))
+            row.addWidget(drop)
+            col.addLayout(row)
         state = health.expiry_state(entry)
         if entry.expires is not None:
             when = entry.expires.astimezone().strftime("%d-%m-%Y")
@@ -448,6 +459,7 @@ class VaultPage(QWidget):
     switchRequested = Signal(str)             # pad, "open" (ander bestand) of "new"
     favoriteRequested = Signal(str, bool)
     historyRequested = Signal(str)
+    passkeyRemoveRequested = Signal(str)
     sortChanged = Signal(str)
 
     def __init__(self, parent=None):
@@ -604,6 +616,7 @@ class VaultPage(QWidget):
         self.detail.attachmentAction.connect(self.attachmentAction)
         self.detail.favoriteRequested.connect(self.favoriteRequested)
         self.detail.historyRequested.connect(self.historyRequested)
+        self.detail.passkeyRemoveRequested.connect(self.passkeyRemoveRequested)
         split.addWidget(self.detail)
         split.setStretchFactor(0, 2)
         split.setStretchFactor(1, 5)

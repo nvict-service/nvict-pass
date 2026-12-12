@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import QObject
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
-from ..core import generator
+from ..core import generator, passkeys
 from . import protocol
 from .protocol import BackendError
 
@@ -203,6 +203,14 @@ class BrowserBridge(QObject):
             raise BackendError(protocol.ERR_DATABASE_NOT_OPENED, "Database not opened")
         elif action == "get-totp":
             reply("ok", {"totp": ""})
+        elif action == "passkeys-register":
+            vault = self._vault(trigger_unlock)
+            self._check_keys(vault, data)
+            self._passkey_register(vault, data, reply)
+        elif action == "passkeys-get":
+            vault = self._vault(trigger_unlock)
+            self._check_keys(vault, data)
+            self._passkey_get(vault, data, reply)
         else:
             raise BackendError(protocol.ERR_INCORRECT_ACTION, "Action not supported by NVict Pass")
 
@@ -275,6 +283,63 @@ class BrowserBridge(QObject):
                 full_url = f"{parts.scheme}://{parts.netloc}"
             self.window.run_for_browser(vault.add, title, login, password, full_url, "", [], group,
                                         on_done=done, on_error=failed)
+
+    # --- passkeys ------------------------------------------------------------
+
+    @staticmethod
+    def _passkey_error(reply, code: int):
+        """Zoals KeePassXC: een gewoon antwoord met daarin de foutcode."""
+        reply("ok", {"response": {"errorCode": code}})
+
+    def _passkey_register(self, vault, data, reply):
+        options = data.get("publicKey") or {}
+        origin = str(data.get("origin") or "")
+        try:
+            rp_id = passkeys.check_rp_id((options.get("rp") or {}).get("id"), origin)
+            stored = [p for p in vault.passkeys() if p.rp_id.lower() == rp_id]
+            if passkeys.excluded(options, stored):
+                self._passkey_error(reply, passkeys.ERR_EXCLUDED)
+                return
+            username = str((options.get("user") or {}).get("name") or "")
+            candidates = [e for e in vault.entries()
+                          if any(same_site(host_of(u), rp_id) or same_site(rp_id, host_of(u)) for u in [e.url] if u)]
+            choice = self.window.ask_passkey_register(rp_id, username, candidates)
+            if choice is None:
+                self._passkey_error(reply, passkeys.ERR_CANCELED)
+                return
+            reg = passkeys.register(options, origin)
+        except passkeys.PasskeyError as exc:
+            self._passkey_error(reply, exc.code)
+            return
+
+        def done(_uid):
+            self.window.after_browser_save()
+            reply("ok", {"response": reg.response})
+
+        self.window.run_for_browser(vault.add_passkey, reg, origin, choice or None, on_done=done,
+                                    on_error=lambda exc: self._passkey_error(reply, passkeys.ERR_UNKNOWN))
+
+    def _passkey_get(self, vault, data, reply):
+        options = data.get("publicKey") or {}
+        origin = str(data.get("origin") or "")
+        try:
+            rp_id, found = passkeys.matching(options, origin, vault.passkeys())
+            if not found:
+                self._passkey_error(reply, protocol.ERR_NO_LOGINS)
+                return
+            chosen = self.window.ask_passkey_login(rp_id, found)
+            if chosen is None:
+                self._passkey_error(reply, passkeys.ERR_CANCELED)
+                return
+            response = passkeys.assertion(options, origin, rp_id, chosen)
+        except passkeys.PasskeyError as exc:
+            self._passkey_error(reply, exc.code)
+            return
+        except ValueError:
+            self._passkey_error(reply, passkeys.ERR_UNKNOWN)
+            return
+        self.window.settings.mark_used(chosen.entry_uuid)
+        reply("ok", {"response": response})
 
     def _group_tree(self, vault) -> dict:
         groups = vault.groups()

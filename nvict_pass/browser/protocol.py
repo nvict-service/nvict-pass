@@ -21,8 +21,8 @@ from nacl.exceptions import CryptoError
 from nacl.public import Box, PrivateKey, PublicKey
 
 #: Wij doen ons voor als deze KeePassXC-versie: de extensie kiest hiermee welke functies ze gebruikt.
-#: Onder 2.7.7 vraagt ze geen passkeys (die ondersteunt NVict Pass niet).
-PROTOCOL_VERSION = "2.7.6"
+#: Vanaf 2.7.7 vraagt ze ook passkeys (passkeys-register / passkeys-get); nieuwere functies laten we uit.
+PROTOCOL_VERSION = "2.7.7"
 HOST_NAME = "org.keepassxc.keepassxc_browser"
 
 # Foutcodes van de extensie (kpErrors)

@@ -37,6 +37,7 @@ from pykeepass.pykeepass import BLANK_DATABASE_LOCATION, BLANK_DATABASE_PASSWORD
 
 from . import autobackup, merge as mergemod, transfer
 from . import icons as iconsmod
+from . import passkeys as passkeysmod
 from .paths import backups_dir
 
 ARGON2_MEMORY = 64 * 1024 * 1024
@@ -95,6 +96,9 @@ class EntryData:
     #: eigen pictogram uit de database (UUID zoals in het bestand); gaat voor ``icon``
     custom_icon: str = ""
     favorite: bool = False
+    #: passkey in dit item: de website (relying party) en gebruikersnaam; "" = geen passkey
+    passkey_rp: str = ""
+    passkey_user: str = ""
     tags: list[str] = field(default_factory=list)
     #: verloopdatum (None = verloopt niet)
     expires: datetime | None = None
@@ -496,7 +500,8 @@ class Vault:
             entry.url = url or ""
             entry.notes = new_notes or ""
             for name in list(entry.custom_properties):
-                entry.delete_custom_property(name)
+                if not passkeysmod.is_passkey_field(name):   # een passkey blijft bij bewerken gewoon staan
+                    entry.delete_custom_property(name)
             for f in new_fields:
                 entry.set_custom_property(f.name, f.value or "", protect=f.protected)
             if icon_changed:
@@ -516,6 +521,57 @@ class Vault:
         if bool(_custom_data(entry._element, FAVORITE)) == favorite:
             return
         _set_custom_data(entry._element, FAVORITE, "1" if favorite else None)
+        entry.touch(modify=True)
+        self.save()
+
+    # --- passkeys --------------------------------------------------------------
+
+    def passkeys(self) -> list:
+        """Alle passkeys in de kluis (zonder de prullenbak)."""
+        found = []
+        for _group, _path, _depth in self._walk():
+            for e in _group.entries:
+                p = passkeysmod.from_fields(str(e.uuid), e.title or "", {k: v or "" for k, v in e.custom_properties.items()})
+                if p is not None:
+                    found.append(p)
+        return found
+
+    def add_passkey(self, reg, origin: str, entry_uid: str | None = None) -> str:
+        """Nieuwe passkey opslaan: in een bestaand item (``entry_uid``) of als nieuw item in de groep "Passkeys"."""
+        if entry_uid:
+            entry = self._find(entry_uid)
+            entry.save_history()
+        else:
+            group = next((g for g in self._kp.root_group.subgroups if g.name == passkeysmod.GROUP), None)
+            if group is None:
+                group = self._kp.add_group(self._kp.root_group, passkeysmod.GROUP)
+                _set_icon(group._element, iconsmod.index_of("vpn_key") or 13)
+            entry = self._kp.add_entry(group, reg.rp_name or reg.rp_id, reg.username, "", url=origin or None,
+                                       force_creation=True)
+            _set_icon(entry._element, iconsmod.index_of("key") or 0)
+        for name in [n for n in entry.custom_properties if passkeysmod.is_passkey_field(n)]:
+            entry.delete_custom_property(name)
+        for name, value in reg.fields().items():
+            entry.set_custom_property(name, value, protect=name in passkeysmod.PROTECTED)
+        tags = _clean_tags(entry.tags or [])
+        if passkeysmod.TAG.lower() not in (t.lower() for t in tags):
+            entry.tags = tags + [passkeysmod.TAG]
+        if not entry.username and reg.username:
+            entry.username = reg.username
+        entry.touch(modify=True)
+        self.save()
+        return str(entry.uuid)
+
+    def remove_passkey(self, uid: str) -> None:
+        """De passkey uit een item halen (de rest van het item blijft); de oude versie gaat naar de geschiedenis."""
+        entry = self._find(uid)
+        names = [n for n in entry.custom_properties if passkeysmod.is_passkey_field(n)]
+        if not names:
+            return
+        entry.save_history()
+        for name in names:
+            entry.delete_custom_property(name)
+        entry.tags = [t for t in _clean_tags(entry.tags or []) if t.lower() != passkeysmod.TAG.lower()]
         entry.touch(modify=True)
         self.save()
 
@@ -1024,9 +1080,11 @@ def _to_data(entry, group_uuid: str = "", group_path: str = "") -> EntryData:
         modified = modified.replace(tzinfo=timezone.utc)
     fields = []
     for name, value in sorted(entry.custom_properties.items(), key=lambda kv: kv[0].lower()):
-        if name in _RESERVED:
+        if name in _RESERVED or passkeysmod.is_passkey_field(name):
             continue
         fields.append(CustomField(name, value or "", bool(entry.is_custom_property_protected(name))))
+    props = entry.custom_properties
+    passkey = passkeysmod.from_fields(str(entry.uuid), entry.title or "", {k: v or "" for k, v in props.items()})
     attachments = []
     for att in entry.attachments:
         try:
@@ -1047,6 +1105,8 @@ def _to_data(entry, group_uuid: str = "", group_path: str = "") -> EntryData:
         group_uuid=group_uuid,
         group_path=group_path,
         favorite=bool(_custom_data(entry._element, FAVORITE)),
+        passkey_rp=passkey.rp_id if passkey else "",
+        passkey_user=passkey.username if passkey else "",
         tags=_clean_tags(entry.tags or []),
         expires=_aware(entry.expiry_time) if entry.expires else None,
         created=_aware(entry.ctime),
