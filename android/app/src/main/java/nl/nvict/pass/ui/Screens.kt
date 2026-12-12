@@ -97,6 +97,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import nl.nvict.pass.R
+import nl.nvict.pass.autofill.AutofillSetup
 import nl.nvict.pass.data.EntryItem
 import nl.nvict.pass.data.Generator
 import nl.nvict.pass.data.Keyfile
