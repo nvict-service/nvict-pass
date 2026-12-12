@@ -58,7 +58,8 @@ object Merge {
 
     private fun sameVersion(a: Entry, b: Entry): Boolean =
         a.modified() == b.modified() &&
-            a.fields.mapValues { it.value.content } == b.fields.mapValues { it.value.content }
+            a.fields.entries.associate { it.key to it.value.content } ==
+            b.fields.entries.associate { it.key to it.value.content }
 
     private fun withArchived(entry: Entry, archived: Entry): Entry {
         val plain = archived.copy(history = listOf())

@@ -153,7 +153,7 @@ class Vault private constructor(
     }
 
     companion object {
-        private const val ARGON2_MEMORY = 64UL * 1024UL * 1024UL
+        private const val ARGON2_MEMORY = 67_108_864UL // 64 MiB
         private const val ARGON2_ITERATIONS = 5UL
         private const val ARGON2_PARALLELISM = 2U
 
