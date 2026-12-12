@@ -4,8 +4,15 @@ Wat is er nieuw in NVict Pass 1.0.0:
 - Groepen en mappen: uw bestaande KeePass-database met mappen opent zoals hij is. U maakt, hernoemt en verplaatst groepen, en zet items in een groep.
 - Extra velden en bijlagen uit KeePass zijn te zien en te kopiëren. Bijlagen opent u met één klik, slaat u op of voegt u toe.
 - Prullenbak: verwijderde items en groepen zet u terug of verwijdert u definitief, net als in KeePass.
-- Duidelijkere lijst: elk item heeft een gekleurd rondje met de eerste letter of het pictogram uit KeePass, en rechts staan alle gegevens van het gekozen item.
-- Uiterlijk naar wens: licht, donker of echt zwart, zes accentkleuren, tekstgrootte, een compacte of ruime lijst en de kolommen die u wilt zien. Alles is meteen zichtbaar.
+- Wachtwoordcontrole: zwakke, dubbel gebruikte, oude en verlopen wachtwoorden in één overzicht. Alles gebeurt op uw pc.
+- Vervaldatum per item, met een melding als een wachtwoord (bijna) verlopen is.
+- Labels: geef items labels en toon met één klik alle items met hetzelfde label.
+- Geschiedenis: bekijk eerdere versies van een item en zet een oude versie terug.
+- Automatische back-up: na elke wijziging een kopie in een map naar keuze, bijvoorbeeld op uw NAS. De laatste 10 blijven staan.
+- Importeren uit Chrome, Edge, Firefox, Bitwarden, KeePassXC of een ander CSV-bestand, en exporteren naar CSV.
+- Generator met woordenzinnen: makkelijk te typen wachtwoorden als 'Fiets-Molen-Zeeland-47'.
+- Duidelijkere lijst: elk item heeft een gekleurd rondje met de eerste letter of een eenvoudig pictogram naar keuze, en rechts staan alle gegevens van het gekozen item. Zet items vast bovenaan, sorteer op naam of datum en geef groepen een eigen kleur.
+- Uiterlijk naar wens: licht, donker of echt zwart, zes accentkleuren, tekstgrootte, een compacte of ruime lijst, de kolommen die u wilt zien en wachtwoorden met gekleurde cijfers en tekens. Alles is meteen zichtbaar.
 - Meerdere databases: maak een database favoriet op het beginscherm en wissel met één klik naar een andere database.
 - Browserkoppeling: met de gratis extensie KeePassXC-Browser vult NVict Pass inlogvelden in Chrome, Edge, Brave en Firefox in en biedt aan nieuwe inloggegevens op te slaan.
 - Noodblad: na het maken van een database drukt u een blad af waarop u zelf uw hoofdwachtwoord schrijft. Gebruikt u een sleutelbestand, dan staat er ook een herstelcode op.

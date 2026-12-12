@@ -47,9 +47,11 @@ private val vectors = HashMap<Int, ImageVector>()
 internal fun iconVector(index: Int): ImageVector = synchronized(vectors) {
     val i = if (index in ICONS.indices) index else 0
     vectors.getOrPut(i) {
-        ImageVector.Builder(name = ICONS[i].name, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
-            .addPath(pathData = addPathNodes(ICONS[i].path), fill = SolidColor(Color.Black))
-            .build()
+        val builder = ImageVector.Builder(name = ICONS[i].name, defaultWidth = 24.dp, defaultHeight = 24.dp,
+            viewportWidth = 24f, viewportHeight = 24f)
+        // elk pad apart (gescheiden door "|"), zoals in het oorspronkelijke SVG-bestand
+        ICONS[i].path.split('|').forEach { part -> builder.addPath(pathData = addPathNodes(part), fill = SolidColor(Color.Black)) }
+        builder.build()
     }
 }
 

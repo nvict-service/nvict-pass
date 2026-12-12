@@ -34,15 +34,13 @@ def paths(name):
         tag, attrs = m.group(1), m.group(2)
         a = dict(re.findall(r'([\w-]+)="([^"]*)"', attrs))
         if tag == "path":
-            d = a["d"].strip()
-            if d.startswith("m"):  # eerste moveto van een los <path> is absoluut
-                d = "M" + d[1:]
-            out.append(d)
+            out.append(a["d"].strip())
         else:
             cx, cy, r = float(a["cx"]), float(a["cy"]), float(a["r"])
             f = lambda v: "%g" % v
             out.append(f"M{f(cx - r)} {f(cy)}a{f(r)} {f(r)} 0 1 0 {f(2 * r)} 0a{f(r)} {f(r)} 0 1 0 {f(-2 * r)} 0z")
-    return " ".join(out)
+    # elk <path> apart houden (gescheiden door "|"): een relatieve "m" aan het begin hoort bij dat pad alleen
+    return "|".join(out)
 
 
 items = [(n, i, paths(n)) for i, n in enumerate(KEEPASS)] + [(n, fb, paths(n)) for n, fb in EXTRA]

@@ -7,7 +7,9 @@ Eenvoudige, veilige wachtwoordkluis van NVict Service, voor Windows en Android.
 - **Windows Hello / vingerafdruk:** snel ontgrendelen; om de 7 dagen (instelbaar) toch het hoofdwachtwoord.
 - **Sleutelbestand:** optioneel, in het KeePass 2.0-formaat.
 - **Generator:** cryptografisch willekeurige wachtwoorden.
-- **Groepen, extra velden en bijlagen** zoals in KeePass; meerdere databases met favorieten.
+- **Groepen, extra velden en bijlagen** zoals in KeePass; meerdere databases met favorieten; prullenbak, labels, vervaldatum en geschiedenis.
+- **Uiterlijk:** thema (ook echt zwart), accentkleur, tekstgrootte, lijstweergave, eenvoudige pictogrammen, groepskleuren, vastzetten en sorteren.
+- **Wachtwoordcontrole** (zwak, dubbel, oud, verlopen), **automatische back-up** naar een eigen map, **importeren/exporteren** (CSV) en **woordenzinnen**.
 - **Invullen:** op Android via de invuldienst (apps en Chrome), op Windows via de browserextensie KeePassXC-Browser.
 - **Delen tussen apparaten:** zet de database in OneDrive, Google Drive, Dropbox, Synology Drive, Nextcloud of een netwerkmap. Wijzigingen van verschillende apparaten worden automatisch samengevoegd (zoals KeePassXC: per item de nieuwste versie, verwijderingen reizen mee).
 

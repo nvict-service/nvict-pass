@@ -17,8 +17,12 @@ Het programma voor Windows maakt alleen verbinding met internet om te zoeken naa
 Wat NVict Pass op uw apparaat bewaart
 - Instellingen en de lijst met recent geopende databases (de plek van het bestand, niet de inhoud).
 - De laatste 5 versies van elke database als reservekopie, net zo versleuteld als de database zelf.
+- Welke items u het laatst gebruikte (alleen een intern nummer en een tijd, voor het sorteren op "laatst gebruikt").
 - Als u ontgrendelen met Windows Hello of uw vingerafdruk aanzet: uw hoofdwachtwoord, versleuteld met een sleutel die alleen na Windows Hello of uw vingerafdruk te gebruiken is. Na het ingestelde aantal dagen wordt dit gewist en vraagt NVict Pass weer uw hoofdwachtwoord.
 Op Windows staat dit in de mappen %APPDATA%\NVict Pass en %LOCALAPPDATA%\NVict Pass, op Android in de eigen opslag van de app. Deze gegevens verlaten uw apparaat niet.
+
+Automatische back-up, importeren en exporteren
+Zet u de automatische back-up aan, dan zet NVict Pass na elke wijziging een kopie van de database in de map die u zelf kiest. Die kopie is net zo versleuteld als de database zelf. Bij importeren leest NVict Pass alleen het CSV-bestand dat u kiest. Bij exporteren maakt NVict Pass een CSV-bestand met al uw wachtwoorden zonder versleuteling, op de plek die u kiest; verwijder dat bestand zodra u het niet meer nodig heeft. De wachtwoordcontrole gebeurt helemaal op uw apparaat: er gaat niets naar internet.
 
 Invullen in apps en browsers
 Zet u de invuldienst van Android of de browserkoppeling op Windows (met de extensie KeePassXC-Browser) aan, dan geeft NVict Pass inloggegevens alleen door aan de app of website waarvoor ze bedoeld zijn, en alleen op uw eigen apparaat. Een browser moet eerst door u in NVict Pass worden goedgekeurd. Er gaat daarbij niets naar internet of naar NVict Service Sluis.

@@ -48,13 +48,30 @@ Android-app in één repo. Gestart 12-12-2026.
   bijlagen (Windows: openen/opslaan/toevoegen/verwijderen; Android: openen/opslaan).
 - **Uiterlijk** (wens Neil 12-12-2026, gekozen: thema + echt zwart, accentkleur, lijstweergave, pictogrammen per item):
   per toestel, niet in de database. Thema system/light/dark/black; accent blue/purple/green/orange/red/graphite (Android
-  ook `dynamic`, Material You vanaf Android 12); tekstgrootte small/normal/large/xlarge; dichtheid compact/normal/
-  comfortable; onder de titel (Windows: kolommen) both/username/website/none; pictogrammen letter/keepass.
-  KeePass-pictogrammen: de 69 standaardpictogrammen als symbool (`nvict_pass/core/icons.py` en `ui/EntryIcons.kt`,
-  zelfde lijst) en eigen pictogrammen uit `Meta/CustomIcons`; een standaardpictogram kiezen bij Bewerken (vervangt een
-  eigen pictogram, gaat via de geschiedenis). Windows: `ui/look.py`, `theme.palette_for/apply(mode, accent, text_size)`,
-  meteen toegepast na Opslaan. Android: `data/Appearance.kt` (`Look`), `ui/Theme.kt` (`LocalAppearance`, fontScale).
-  **Website-pictogrammen nog niet**: op Android vraagt dat internettoegang (de app heeft die bewust niet); keuze aan Neil.
+  ook `dynamic`, Material You vanaf Android 12; "blauw" zonder "NVict", wens Neil); tekstgrootte small/normal/large/
+  xlarge; dichtheid compact/normal/comfortable; onder de titel (Windows: kolommen) both/username/website/none;
+  pictogrammen letter/keepass (in de UI heet dat gewoon "Pictogram", **niet** "KeePass", wens Neil); sorteren name/
+  modified/used/created ("laatst gebruikt" = per toestel bijgehouden); vastgezette items bovenaan; wachtwoord leesbaar.
+  Windows: `ui/look.py`, `theme.palette_for/apply(mode, accent, text_size)`, meteen toegepast na Opslaan. Android:
+  `data/Appearance.kt` (`Look`), `ui/Theme.kt` (`LocalAppearance`, fontScale), `ui/AppearanceSettings.kt`.
+- **Pictogrammen** (wens Neil: eenvoudige, ingebouwde pictogrammen, geen website-iconen/internet): 109 vormen uit
+  Material Icons (Apache-2.0) in de accentkleur, `nvict_pass/core/icons.py` = `android/.../ui/IconData.kt` (test
+  controleert gelijk; opnieuw maken met `tools/make_icons.py`). Plaats 0-68 = IconID van KeePass; de rest is extra
+  (CustomData `NVictPass.Icon` = naam, IconID = terugval voor KeePass). Eigen pictogrammen uit `Meta/CustomIcons`
+  worden ook getoond. Meerdere paden per pictogram gescheiden door "|" (niet samenvoegen: relatieve "m").
+- **Vastzetten** (CustomData `NVictPass.Favorite`, zonder geschiedenis), **groepskleur** (group CustomData
+  `NVictPass.Color`; samenvoegen neemt CustomData/CustomIconUUID van de nieuwste groep), **labels** (KeePass Tags),
+  **vervaldatum** (Times/Expires + ExpiryTime, einde van de dag; melding boven de lijst; "binnenkort" = 14 dagen),
+  **geschiedenis** (versies nieuwste eerst; terugzetten = huidige naar de geschiedenis, Strings/Binaries/Tags/IconID
+  van de oude versie), **wachtwoordcontrole** (`core/health.py` / `data/Health.kt`: zwak = score ≤ 1, dubbel, ouder
+  dan 365 dagen sinds het wachtwoord veranderde volgens de geschiedenis, verlopen).
+- **Automatische back-up** naar een eigen map (`core/autobackup.py`, `data/AutoBackup.kt`): na elk opslaan
+  "<naam> auto jjjj-mm-dd.kdbx", laatste 10. Windows: Instellingen; Android: mappenkiezer (SAF).
+- **Importeren/exporteren** (`core/transfer.py`, `data/Transfer.kt`): CSV van Chrome/Edge, Firefox, Bitwarden,
+  KeePassXC of algemeen (kolommen herkend); in een nieuwe groep "Geïmporteerd uit …", bestaande items overgeslagen.
+  Export = kolommen van KeePassXC (met waarschuwing: niet versleuteld).
+- **Woordenzin** in de generator: 4096 Nederlandse woorden (`core/words_nl.py` = `assets/words_nl.txt`), zie
+  `THIRD_PARTY_NOTICES.md`.
 - **Prullenbak** (wens Neil 12-12-2026): verwijderen (item of groep met inhoud) gaat altijd naar de prullenbak zoals in
   KeePass; die wordt zo nodig gemaakt ("Prullenbak", RecycleBinEnabled aan). Terugzetten naar de oude groep
   (PreviousParentGroup, en omdat KDBX 4.0 dat niet bewaart ook CustomData `NVictPass.PreviousParent`), definitief
@@ -63,7 +80,8 @@ Android-app in één repo. Gestart 12-12-2026.
 - Samenvoegen (beide kanten): verplaatsing naar een andere groep reist mee via `LocationChanged`.
 - **Meerdere databases**: favorieten (`favorite` in de recente lijst), wisselen via de databasenaam bovenaan.
 - **Hoofdwachtwoord nooit meer vragen**: `hello_days`/`biometricDays` = 0.
-- **Duidelijke lijst**: gekleurd rondje met de eerste letter (kleur = Java `hashCode` van de titel, gelijk op beide).
+- **Duidelijke lijst**: gekleurd rondje met de eerste letter (kleur = Java `hashCode` van de titel, gelijk op beide)
+  of een eenvoudig pictogram; streep in de groepskleur; ★ = vastgezet; ⚠ = verlopen.
 - **Invullen**: Android `autofill/` (invuldienst + opslaan); Windows `nvict_pass/browser/`: koppeling met de
   extensie **KeePassXC-Browser** (keuze Neil). `NVict_Pass_Browser.exe` (consoleprogramma in dezelfde map, tweede EXE
   in de spec) is de native-messaging-host: doet de NaCl-versleuteling (`protocol.py`, versie "2.7.6" zodat de extensie
