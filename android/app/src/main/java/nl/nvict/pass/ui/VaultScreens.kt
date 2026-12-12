@@ -39,6 +39,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
@@ -126,6 +128,9 @@ import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.filled.Password
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Settings
 
 // ------------------------------------------------------------------ lijst met groepen en items
 
@@ -209,10 +214,13 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
                                 leadingIcon = { Icon(Icons.Default.Delete, null) },
                                 onClick = { menu = false; vm.showTrash() })
                             DropdownMenuItem(text = { Text(T("Wachtwoordgenerator", "Password generator")) },
+                                leadingIcon = { Icon(Icons.Default.Password, null) },
                                 onClick = { menu = false; generator = true })
                             DropdownMenuItem(text = { Text(T("Nu synchroniseren", "Sync now")) },
+                                leadingIcon = { Icon(Icons.Default.Sync, null) },
                                 onClick = { menu = false; vm.refresh(showResult = true) })
                             DropdownMenuItem(text = { Text(T("Instellingen", "Settings")) },
+                                leadingIcon = { Icon(Icons.Default.Settings, null) },
                                 onClick = { menu = false; vm.showSettings() })
                         }
                     }
@@ -516,6 +524,7 @@ internal fun DetailScreen(vm: MainViewModel, state: UiState, uuid: UUID, onCopy:
     val context = LocalContext.current
     val item = state.entries.firstOrNull { it.uuid == uuid }
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmPasskey by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf<String?>(null) }
     val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { target ->
         val name = saving
@@ -606,6 +615,25 @@ internal fun DetailScreen(vm: MainViewModel, state: UiState, uuid: UUID, onCopy:
             item.fields.forEach { field ->
                 FieldCard(field.name, field.value, secret = field.protected, onCopy = { copy(field.value, field.name) })
             }
+            if (item.passkeyRp.isNotEmpty()) {
+                Card(
+                    Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                ) {
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { Icon(Icons.Default.Key, null, tint = MaterialTheme.colorScheme.primary) },
+                        overlineContent = { Text(T("Passkey", "Passkey")) },
+                        headlineContent = { Text(item.passkeyRp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = if (item.passkeyUser.isNotEmpty()) {
+                            { Text(item.passkeyUser, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        } else null,
+                        trailingContent = {
+                            IconButton(onClick = { confirmPasskey = true }) { Icon(Icons.Default.DeleteOutline, T("Passkey weghalen", "Remove passkey")) }
+                        },
+                    )
+                }
+            }
             if (item.notes.isNotEmpty()) FieldCard(T("Notities", "Notes"), item.notes, secret = false, multiline = true,
                 onCopy = { copy(item.notes, T("Notities", "Notes")) })
             if (item.attachments.isNotEmpty()) {
@@ -633,6 +661,16 @@ internal fun DetailScreen(vm: MainViewModel, state: UiState, uuid: UUID, onCopy:
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+    if (confirmPasskey) {
+        AlertDialog(
+            onDismissRequest = { confirmPasskey = false },
+            title = { Text(T("Passkey weghalen?", "Remove passkey?")) },
+            text = { Text(T("Je kunt dan niet meer met deze passkey inloggen. De rest van het item blijft staan; de oude versie staat in de geschiedenis.",
+                "You can then no longer sign in with this passkey. The rest of the item stays; the old version is kept in the history.")) },
+            confirmButton = { TextButton(onClick = { confirmPasskey = false; vm.removePasskey(uuid) }) { Text(T("Weghalen", "Remove")) } },
+            dismissButton = { TextButton(onClick = { confirmPasskey = false }) { Text(T("Annuleren", "Cancel")) } },
+        )
     }
     if (confirmDelete) {
         AlertDialog(

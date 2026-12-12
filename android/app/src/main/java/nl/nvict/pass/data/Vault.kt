@@ -93,6 +93,9 @@ data class EntryItem(
     /** Wanneer het huidige wachtwoord is ingesteld (uit de geschiedenis). */
     val passwordChanged: Instant? = null,
     val historyCount: Int = 0,
+    /** Passkey in dit item: de website (relying party) en gebruikersnaam; "" = geen passkey. */
+    val passkeyRp: String = "",
+    val passkeyUser: String = "",
 )
 
 /** Een eerdere versie van een item; [index] 0 = de meest recente eerdere versie. */
@@ -266,7 +269,9 @@ class Vault private constructor(
                 withHistory {
                     val base = (times ?: TimeData.create(now)).copy(lastModificationTime = now, lastAccessTime = now)
                     val updated = copy(
-                        fields = buildFields(title, username, password, url, notes, fields),
+                        // een passkey (KPEX_PASSKEY_*) blijft bij bewerken gewoon staan
+                        fields = buildFields(title, username, password, url, notes, fields,
+                            this.fields.entries.filter { Passkeys.isPasskeyField(it.key) }.associate { it.key to it.value }),
                         tags = newTags,
                         times = if (expiryChanged) base.copy(expiryTime = expiry!!.at, expires = expiry.at != null) else base,
                     )
@@ -287,6 +292,95 @@ class Vault private constructor(
             val bin = ensureBin()
             db = db.modifyEntry(uuid) { copy(customData = customData + (PREVIOUS_PARENT to CustomDataValue(parent.toString(), Instant.now()))) }
             db = db.moveEntry(uuid, bin)
+        }
+        save()
+    }
+
+    // ------------------------------------------------------------- passkeys
+
+    /** Alle passkeys in de kluis (zonder de prullenbak). */
+    fun passkeys(): List<Passkeys.Stored> {
+        val out = mutableListOf<Passkeys.Stored>()
+        walk { group, _, _ ->
+            group.entries.forEach { e ->
+                Passkeys.fromFields(e.uuid, e.fields.title?.content ?: "", e.fields.entries.associate { it.key to it.value.content })
+                    ?.let(out::add)
+            }
+        }
+        return out
+    }
+
+    /** Android-apps die deze passkey zonder extra vraag mogen gebruiken ("pakket|vingerafdruk"). */
+    fun passkeyApps(uuid: UUID): Set<String> =
+        findEntry(uuid)?.customData?.get(Passkeys.APPS_KEY)?.value?.split('\n')?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
+
+    fun allowPasskeyApp(uuid: UUID, app: String) {
+        val apps = passkeyApps(uuid)
+        if (app in apps) return
+        val now = Instant.now()
+        db = db.editEntry(uuid) {
+            copy(customData = customData + (Passkeys.APPS_KEY to CustomDataValue((apps + app).joinToString("\n"), now)),
+                times = (times ?: TimeData.create(now)).copy(lastModificationTime = now))
+        }
+        save()
+    }
+
+    /** Nieuwe passkey opslaan: in een bestaand item ([entry]) of als nieuw item in de groep "Passkeys". */
+    fun addPasskey(reg: Passkeys.Registration, url: String, entry: UUID?, app: String?): UUID {
+        val now = Instant.now()
+        val passkeyFields = reg.fields().map { (name, value) ->
+            name to (if (name in Passkeys.PROTECTED) EntryValue.Encrypted(EncryptedValue.fromString(value)) else EntryValue.Plain(value))
+        }
+        val apps = app?.let { mapOf(Passkeys.APPS_KEY to CustomDataValue(it, now)) } ?: emptyMap()
+        val existing = entry?.let { findEntry(it) }
+        if (existing != null) {
+            db = db.editEntry(existing.uuid) {
+                withHistory {
+                    val kept = fields.entries.filter { !Passkeys.isPasskeyField(it.key) }.map { it.key to it.value }
+                    copy(
+                        fields = EntryFields.of(*(kept + passkeyFields).toTypedArray()),
+                        tags = if (tags.any { it.equals(Passkeys.TAG, true) }) tags else tags + Passkeys.TAG,
+                        customData = customData + apps,
+                        times = (times ?: TimeData.create(now)).copy(lastModificationTime = now),
+                    )
+                }
+            }
+            save()
+            return existing.uuid
+        }
+        val folder = db.content.group.groups.firstOrNull { it.name == Passkeys.GROUP }
+        val groupUuid = folder?.uuid ?: UUID.randomUUID()
+        if (folder == null) {
+            val group = Group(uuid = groupUuid, name = Passkeys.GROUP, icon = iconOf(13))
+            db = db.modifyGroup(rootUuid) { copy(groups = groups + group) }
+        }
+        val base = buildFields(reg.rpName.ifBlank { reg.rpId }, reg.username, "", url, "", emptyList())
+        val item = Entry(
+            uuid = UUID.randomUUID(),
+            fields = EntryFields.of(*(base.entries.map { it.key to it.value } + passkeyFields).toTypedArray()),
+            tags = listOf(Passkeys.TAG),
+            customData = apps,
+            times = TimeData.create(now),
+        )
+        db = db.modifyGroup(groupUuid) { copy(entries = entries + item) }
+        save()
+        return item.uuid
+    }
+
+    /** De passkey uit een item halen (de rest blijft); de oude versie gaat naar de geschiedenis. */
+    fun removePasskey(uuid: UUID) {
+        val entry = findEntry(uuid) ?: return
+        if (entry.fields.keys.none { Passkeys.isPasskeyField(it) }) return
+        val now = Instant.now()
+        db = db.editEntry(uuid) {
+            withHistory {
+                copy(
+                    fields = EntryFields.of(*fields.entries.filter { !Passkeys.isPasskeyField(it.key) }.map { it.key to it.value }.toTypedArray()),
+                    tags = tags.filterNot { it.equals(Passkeys.TAG, true) },
+                    customData = customData - Passkeys.APPS_KEY,
+                    times = (times ?: TimeData.create(now)).copy(lastModificationTime = now),
+                )
+            }
         }
         save()
     }
@@ -633,9 +727,10 @@ class Vault private constructor(
 
     private fun Entry.toItem(group: UUID, path: String): EntryItem {
         val custom = fields.entries
-            .filter { it.key !in STANDARD }
+            .filter { it.key !in STANDARD && !Passkeys.isPasskeyField(it.key) }
             .map { CustomField(it.key, it.value.content, it.value is EntryValue.Encrypted) }
             .sortedBy { it.name.lowercase(Locale.ROOT) }
+        val passkey = Passkeys.fromFields(uuid, fields.title?.content ?: "", fields.entries.associate { it.key to it.value.content })
         val attachments = binaries.map { ref ->
             val hex = ref.hash.hex()
             val size = sizes.getOrPut(hex) {
@@ -663,6 +758,8 @@ class Vault private constructor(
             modified = times?.lastModificationTime,
             passwordChanged = passwordChanged(this),
             historyCount = history.size,
+            passkeyRp = passkey?.rpId ?: "",
+            passkeyUser = passkey?.username ?: "",
         )
     }
 
@@ -767,6 +864,7 @@ class Vault private constructor(
 
         private fun buildFields(
             title: String, username: String, password: String, url: String, notes: String, custom: List<CustomField>,
+            keep: Map<String, EntryValue> = emptyMap(),
         ): EntryFields {
             val pairs = mutableListOf(
                 BasicField.Title() to EntryValue.Plain(title),
@@ -781,6 +879,7 @@ class Vault private constructor(
                     else EntryValue.Plain(field.value)
                     )
             }
+            keep.forEach { (name, value) -> pairs += name to value }
             return EntryFields.of(*pairs.toTypedArray())
         }
 

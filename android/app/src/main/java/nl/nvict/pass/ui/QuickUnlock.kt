@@ -16,6 +16,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -98,7 +100,8 @@ class QuickUnlock(
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     recent.sortedByDescending { it.favorite }.forEach { item ->
-                        DropdownMenuItem(text = { Text((if (item.favorite) "★ " else "") + item.name.ifBlank { "Database" }) },
+                        DropdownMenuItem(text = { Text(item.name.ifBlank { "Database" }) },
+                            leadingIcon = { Icon(if (item.favorite) Icons.Default.Star else Icons.Default.Storage, null) },
                             onClick = { menu = false; chosen = item; error.value = "" })
                     }
                 }

@@ -87,6 +87,8 @@ dependencies {
     // van de bestandskiezer (ActivityResult-API): "Can only use lower 16 bits for requestCode".
     implementation("androidx.fragment:fragment-ktx:1.8.5")
     implementation("androidx.biometric:biometric:1.1.0")
+    // Passkeys: NVict Pass als passkey-provider (Credential Manager, Android 14+)
+    implementation("androidx.credentials:credentials:1.5.0")
 
     // KeePass (KDBX) lezen en schrijven (MIT)
     implementation("app.keemobile:kotpass:0.13.0")
@@ -95,4 +97,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     testImplementation("junit:junit:4.13.2")
+    // echte org.json in de unittests (anders geeft de Android-stub lege waarden)
+    testImplementation("org.json:json:20240303")
 }

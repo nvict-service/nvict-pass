@@ -182,6 +182,28 @@ def keepass_icon(icon: int, custom: str = "", size: int = 28) -> QPixmap:
     return pix
 
 
+def menu_icon(name: str, size: int = 18):
+    """Pictogram voor een menu of knop, in de tekstkleur van het thema."""
+    from PySide6.QtGui import QIcon
+    from .ui_icons import UI_ICONS
+    color = theme.colors()["TEXT"]
+    key = ("menu", name, size, color)
+    if key not in _cache:
+        d = UI_ICONS.get(name, "")
+        paths = "".join(f'<path d="{part}"/>' for part in d.split("|") if part)
+        data = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="{color}">{paths}</g></svg>'.encode()
+        ratio = 2
+        pix = QPixmap(size * ratio, size * ratio)
+        pix.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pix)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        QSvgRenderer(QByteArray(data)).render(painter, QRectF(0, 0, size * ratio, size * ratio))
+        painter.end()
+        pix.setDevicePixelRatio(ratio)
+        _cache[key] = pix
+    return QIcon(_cache[key])
+
+
 def entry_icon(entry, size: int = 28) -> QPixmap:
     """Pictogram van een item volgens de gekozen weergave."""
     if keepass_mode():

@@ -478,6 +478,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun removePasskey(uuid: UUID) {
+        val v = vault ?: return
+        runBusy(T("Passkey weghalen…", "Removing passkey…")) {
+            v.removePasskey(uuid)
+            withContext(Dispatchers.Main) {
+                refreshLists(v)
+                update { copy(screen = Screen.Detail(uuid), message = T("Passkey weggehaald.", "Passkey removed.")) }
+            }
+        }
+    }
+
     // ------------------------------------------------------------- importeren, exporteren, back-up
 
     fun importCsv(source: Uri) {

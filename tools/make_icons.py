@@ -54,3 +54,16 @@ kt = kt_file.read_text(encoding="utf-8")
 start = kt.index("val ICONS: List<IconDef> = listOf(\n") + len("val ICONS: List<IconDef> = listOf(\n")
 kt_file.write_text(kt[:start] + "".join(f'    IconDef("{n}", {fb}, "{d}"),\n' for n, fb, d in items) + ")\n", encoding="utf-8")
 print(len(items), "pictogrammen")
+
+# ------------------------------------------------------------------ pictogrammen voor menu's (Windows)
+UI = ["devices", "print", "key", "fingerprint", "star", "delete", "health_and_safety", "file_download",
+      "file_upload", "extension", "settings", "system_update", "info", "content_copy", "person", "open_in_new",
+      "push_pin", "edit", "create_new_folder", "drive_file_move", "palette", "add", "folder_open", "close",
+      "restore", "history", "label", "lock"]
+ui_file = ROOT / "nvict_pass/ui/ui_icons.py"
+lines = ['# -*- coding: utf-8 -*-', '"""Pictogrammen voor menu\'s en knoppen (Material Icons outlined, Apache-2.0). Gemaakt met',
+         'tools/make_icons.py; meerdere paden gescheiden door "|"."""', "", "UI_ICONS: dict[str, str] = {"]
+lines += [f"    {n!r}: {paths(n)!r}," for n in UI]
+lines += ["}", ""]
+ui_file.write_text("\n".join(lines), encoding="utf-8")
+print(len(UI), "menupictogrammen")

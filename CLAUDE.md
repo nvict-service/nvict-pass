@@ -84,14 +84,36 @@ Android-app in één repo. Gestart 12-12-2026.
   of een eenvoudig pictogram; streep in de groepskleur; ★ = vastgezet; ⚠ = verlopen.
 - **Invullen**: Android `autofill/` (invuldienst + opslaan); Windows `nvict_pass/browser/`: koppeling met de
   extensie **KeePassXC-Browser** (keuze Neil). `NVict_Pass_Browser.exe` (consoleprogramma in dezelfde map, tweede EXE
-  in de spec) is de native-messaging-host: doet de NaCl-versleuteling (`protocol.py`, versie "2.7.6" zodat de extensie
-  geen passkeys vraagt) en stuurt verzoeken via een named pipe (`nvict-pass-browser-<hash gebruiker>`) naar het
+  in de spec) is de native-messaging-host: doet de NaCl-versleuteling (`protocol.py`, versie "2.7.7": de extensie
+  stuurt dan ook passkeys, zie hieronder) en stuurt verzoeken via een named pipe (`nvict-pass-browser-<hash gebruiker>`) naar het
   venster (`server.py`, `BrowserBridge`). Koppelen vraagt altijd bevestiging; koppelingen staan in
   `settings.browser_keys` per databasehash (SHA-256 van de root-UUID, zoals KeePassXC). Aanmelden in HKCU voor
   Chrome/Edge/Brave/Chromium/Vivaldi/Firefox (`register.py`); de installer meldt af bij verwijderen. Neemt de
   registratie van KeePassXC over als die er is (melding in het venster). Store-versie: register is afgeschermd,
   waarschijnlijk werkt het daar niet (melding). **Niet in een echte browser getest**; wel tests met een nagebootste
   extensie (`tests/test_browser.py`) en een rooktest van de gebouwde exe (`tests/smoke_browser_host.py`).
+
+- **Passkeys** (wens Neil 12-12-2026, Android en Windows): opgeslagen zoals KeePassXC/KeePassDX in extra velden
+  `KPEX_PASSKEY_*` (CREDENTIAL_ID, PRIVATE_KEY_PEM en USER_HANDLE beschermd; PEM = PKCS#8), label "Passkey", nieuw item in
+  groep "Passkeys" of bij een bestaand item (met geschiedenis). De velden staan niet bij de gewone extra velden, maar als
+  regel "Passkey voor …" met Weghalen. ES256, anders EdDSA, anders RS256; AAGUID nul; attestation "none"; flags
+  UP|UV|BE|BS. Zelfde regels in `core/passkeys.py` en `data/Passkeys.kt` (tests: `tests/test_passkeys.py`,
+  `PasskeysTest.kt`, met echte controle van de handtekening).
+  Windows: via KeePassXC-Browser (`passkeys-register`/`passkeys-get` in `browser/server.py`, bevestigen in een venster;
+  in de extensie "Passkeys inschakelen"). Android (API 34+): Credential Manager-dienst `passkey/PasskeyService` +
+  `PasskeyActivity` (ontgrendelen met `QuickUnlock`); browsers alleen uit de lijsten van KeePassDX in `assets/`
+  (`Caller`), dan clientDataJSON = "<placeholder>" en de hash van de browser. Een gewone app (origin
+  `android:apk-key-hash:…`) kan zonder internet niet tegen assetlinks gecontroleerd worden: altijd bevestigen, onthouden
+  per item in CustomData `NVictPass.PasskeyApps` ("pakket|sha256"). Instellingen › Passkeys opent het systeemscherm.
+- **Schermopnames** (wens Neil 12-12-2026): standaard geblokkeerd, instelbaar (`allow_screenshots`/`allowScreenshots`).
+  Windows: `SetWindowDisplayAffinity` op elk venster (`ui/winutil.py`, via de eventFilter); Android: FLAG_SECURE via
+  `followScreenCapture()`. **Scherm aan houden** zolang een wachtwoord zichtbaar is (`keep_screen_on`, standaard aan):
+  Windows `SetThreadExecutionState`, Android `KeepScreenOnWhileShown()`.
+- **Hoofdwachtwoord wissen** (keuze Neil 12-12-2026: vast gedrag, geen optie): het invulveld is na elke poging leeg,
+  ook bij een fout wachtwoord (Windows `UnlockPage._submit`, Android ontgrendelscherm en `ui/QuickUnlock.kt`).
+- **Menupictogrammen** (wens Neil 12-12-2026): elk menu-onderdeel heeft een pictogram. Windows: `look.menu_icon(naam)`
+  met `ui/ui_icons.py` (Material Icons, gemaakt door `tools/make_icons.py`); Android: `leadingIcon` bij elk
+  `DropdownMenuItem`.
 
 ## Huisstijl
 

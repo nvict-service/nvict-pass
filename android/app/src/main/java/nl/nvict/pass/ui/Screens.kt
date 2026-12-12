@@ -98,6 +98,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import nl.nvict.pass.R
 import nl.nvict.pass.autofill.AutofillSetup
+import nl.nvict.pass.passkey.PasskeySetup
 import nl.nvict.pass.data.EntryItem
 import nl.nvict.pass.data.Generator
 import nl.nvict.pass.data.Keyfile
@@ -314,6 +315,7 @@ private fun DatabaseCard(vm: MainViewModel, item: RecentDatabase) {
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(
                                 text = { Text(T("Uit deze lijst verwijderen", "Remove from this list")) },
+                                leadingIcon = { Icon(Icons.Default.Close, null) },
                                 onClick = { menu = false; vm.forgetRecent(item.uri) },
                             )
                         }
@@ -742,6 +744,25 @@ private fun SettingsScreen(vm: MainViewModel, state: UiState) {
             Text(T("In Chrome ook: Chrome › Instellingen › Automatisch invullen-services › Automatisch invullen via een andere service.",
                 "In Chrome also: Chrome › Settings › Autofill services › Autofill using another service."),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            SectionTitle(T("Passkeys", "Passkeys"))
+            Text(T("Met een passkey log je in zonder wachtwoord. NVict Pass bewaart passkeys versleuteld in je kluis, " +
+                "op dezelfde manier als KeePassXC, zodat ze ook op je pc werken.",
+                "With a passkey you sign in without a password. NVict Pass stores passkeys encrypted in your vault, " +
+                    "the same way as KeePassXC, so they also work on your PC."),
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                OutlinedButton(onClick = { PasskeySetup.open(context) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(T("NVict Pass kiezen voor passkeys", "Choose NVict Pass for passkeys"))
+                }
+                Text(T("Zet in het scherm dat opent NVict Pass aan bij 'Wachtwoorden, toegangssleutels en accounts'.",
+                    "In the screen that opens, turn on NVict Pass under 'Passwords, passkeys and accounts'."),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                Text(T("Passkeys in NVict Pass hebben Android 14 of nieuwer nodig.", "Passkeys in NVict Pass need Android 14 or newer."),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             AppearanceSection()

@@ -111,9 +111,9 @@ class StartPage(QWidget):
         path = item.data(Qt.ItemDataRole.UserRole)
         favorite = bool(item.data(Qt.ItemDataRole.UserRole + 1))
         menu = QMenu(self)
-        fav = menu.addAction(T("Geen favoriet meer", "Remove from favourites") if favorite
-                             else T("★ Favoriet maken", "★ Make favourite"))
-        forget = menu.addAction(T("Uit deze lijst verwijderen", "Remove from this list"))
+        fav = menu.addAction(look.menu_icon("star"), T("Geen favoriet meer", "Remove from favourites") if favorite
+                             else T("Favoriet maken", "Make favourite"))
+        forget = menu.addAction(look.menu_icon("close"), T("Uit deze lijst verwijderen", "Remove from this list"))
         chosen = menu.exec(self.recent.mapToGlobal(pos))
         if chosen == forget:
             self.recentForget.emit(path)
@@ -506,6 +506,9 @@ class VaultPage(QWidget):
         menu_button.setText(T("Menu ▾", "Menu ▾"))
         menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(menu_button)
+        icons = {"share": "devices", "sheet": "print", "master": "key", "hello": "fingerprint", "favorite": "star",
+                 "trash": "delete", "health": "health_and_safety", "import": "file_download", "export": "file_upload",
+                 "browser": "extension", "settings": "settings", "updates": "system_update", "about": "info"}
         for key, text in (
             ("share", T("Op meerdere apparaten gebruiken…", "Use on multiple devices…")),
             ("sheet", T("Noodblad afdrukken…", "Print emergency sheet…")),
@@ -526,7 +529,7 @@ class VaultPage(QWidget):
             if key is None:
                 menu.addSeparator()
                 continue
-            action = menu.addAction(text)
+            action = menu.addAction(look.menu_icon(icons[key]), text)
             action.triggered.connect(lambda _=False, k=key: self.menuAction.emit(k))
         menu_button.setMenu(menu)
         top.addWidget(menu_button)
@@ -826,8 +829,8 @@ class VaultPage(QWidget):
         if uid == "__trash__":
             return
         menu = QMenu(self)
-        actions = {menu.addAction(T("Nieuwe subgroep…", "New subgroup…")): "new"}
-        colors = menu.addMenu(T("Kleur", "Colour"))
+        actions = {menu.addAction(look.menu_icon("create_new_folder"), T("Nieuwe subgroep…", "New subgroup…")): "new"}
+        colors = menu.addMenu(look.menu_icon("palette"), T("Kleur", "Colour"))
         current = next((g.color for g in self._groups if g.uuid == uid), "")
         for color in look.GROUP_COLORS:
             action = colors.addAction(QIcon(look.color_dot(color, 16)), "✓" if color == current else "")
@@ -835,10 +838,10 @@ class VaultPage(QWidget):
         colors.addSeparator()
         actions[colors.addAction(T("Geen kleur", "No colour"))] = "color:"
         if uid != self._root:
-            actions[menu.addAction(T("Naam wijzigen…", "Rename…"))] = "rename"
-            actions[menu.addAction(T("Verplaatsen naar…", "Move to…"))] = "move"
+            actions[menu.addAction(look.menu_icon("edit"), T("Naam wijzigen…", "Rename…"))] = "rename"
+            actions[menu.addAction(look.menu_icon("drive_file_move"), T("Verplaatsen naar…", "Move to…"))] = "move"
             menu.addSeparator()
-            actions[menu.addAction(T("Verwijderen", "Delete"))] = "delete"
+            actions[menu.addAction(look.menu_icon("delete"), T("Verwijderen", "Delete"))] = "delete"
         chosen = menu.exec(self.tree.viewport().mapToGlobal(pos))
         if chosen in actions:
             self.groupAction.emit(actions[chosen], uid)
@@ -852,14 +855,13 @@ class VaultPage(QWidget):
             none = self.db_menu.addAction(T("Nog geen andere databases geopend", "No other databases opened yet"))
             none.setEnabled(False)
         for r in others:
-            star = "★  " if getattr(r, "favorite", False) else ""
-            action = self.db_menu.addAction(f"{star}{Path(r.path).stem}")
+            action = self.db_menu.addAction(look.menu_icon("star" if getattr(r, "favorite", False) else "key"), Path(r.path).stem)
             action.setToolTip(r.path)
             action.triggered.connect(lambda _=False, p=r.path: self.switchRequested.emit(p))
         self.db_menu.addSeparator()
-        self.db_menu.addAction(T("Ander bestand openen…", "Open another file…")).triggered.connect(
+        self.db_menu.addAction(look.menu_icon("folder_open"), T("Ander bestand openen…", "Open another file…")).triggered.connect(
             lambda: self.switchRequested.emit("open"))
-        self.db_menu.addAction(T("Nieuwe database maken…", "Create a new database…")).triggered.connect(
+        self.db_menu.addAction(look.menu_icon("add"), T("Nieuwe database maken…", "Create a new database…")).triggered.connect(
             lambda: self.switchRequested.emit("new"))
 
     def _focus_first(self):
@@ -896,20 +898,20 @@ class VaultPage(QWidget):
         self.table.selectRow(index.row())
         menu = QMenu(self)
         items = [
-            (T("Kopieer gebruikersnaam", "Copy username"), lambda: self._emit_field("username")),
-            (T("Kopieer wachtwoord", "Copy password"), lambda: self._emit_field("password")),
-            (T("Open website", "Open website"), lambda: self._emit_selected(self.openUrl)),
-            (None, None),
-            (T("Vastzetten bovenaan / losmaken", "Pin to top / unpin"), self._toggle_favorite),
-            (T("Bewerken", "Edit"), lambda: self._emit_selected(self.editRequested)),
-            (T("Verwijderen", "Delete"), lambda: self._emit_selected(self.deleteRequested)),
+            ("person", T("Kopieer gebruikersnaam", "Copy username"), lambda: self._emit_field("username")),
+            ("content_copy", T("Kopieer wachtwoord", "Copy password"), lambda: self._emit_field("password")),
+            ("open_in_new", T("Open website", "Open website"), lambda: self._emit_selected(self.openUrl)),
+            (None, None, None),
+            ("push_pin", T("Vastzetten bovenaan / losmaken", "Pin to top / unpin"), self._toggle_favorite),
+            ("edit", T("Bewerken", "Edit"), lambda: self._emit_selected(self.editRequested)),
+            ("delete", T("Verwijderen", "Delete"), lambda: self._emit_selected(self.deleteRequested)),
         ]
         actions = {}
-        for text, handler in items:
+        for icon, text, handler in items:
             if text is None:
                 menu.addSeparator()
             else:
-                actions[menu.addAction(text)] = handler
+                actions[menu.addAction(look.menu_icon(icon), text)] = handler
         chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
         if chosen in actions:
             actions[chosen]()
