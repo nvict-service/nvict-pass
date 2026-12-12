@@ -67,6 +67,8 @@ bestand dat u zelf kiest, en u opent ze met uw hoofdwachtwoord of met Windows He
 - Sterke wachtwoorden maken met de generator
 - Delen met uw telefoon en andere pc's via OneDrive, Google Drive, Dropbox, Synology Drive, Nextcloud of een
   netwerkmap; wijzigingen van verschillende apparaten worden vanzelf samengevoegd
+- Groepen, extra velden en bijlagen zoals in KeePass; meerdere databases met favorieten
+- Inlogvelden in Chrome, Edge en Firefox invullen met de gratis extensie KeePassXC-Browser
 - Ook als app voor Android
 - Geen account, geen advertenties, open source (GPL-3.0)
 
@@ -84,6 +86,7 @@ testdatabase met verzonnen items, nooit echte wachtwoorden of gegevens van klant
 | Bijwerken | eigen updatecontrole (nvict.nl, met sha256-controle) | de Store; de eigen controle doet niets (`updates.is_packaged()`) |
 | Bestandskoppeling `.kdbx` | via de installer (extra keuze bij Openen met) | via het manifest |
 | Instellingen | `%APPDATA%\NVict Pass` en `%LOCALAPPDATA%\NVict Pass` | waarschijnlijk dezelfde mappen (zoals bij NVict Sync gezien); niet getest |
+| Browserkoppeling | registersleutels in HKCU voor de browsers | Windows schermt het register van Store-apps af: werkt waarschijnlijk niet (het venster meldt dat); niet getest |
 
 ## 5. Getest
 

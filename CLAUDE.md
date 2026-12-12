@@ -42,6 +42,26 @@ Android-app in één repo. Gestart 12-12-2026.
 - `androidx.fragment` 1.8.5 expliciet: zonder dat crasht de app bij de bestandskiezer (biometric 1.1.0 trekt
   fragment 1.2.5 mee; "Can only use lower 16 bits for requestCode"). Gemeld door Neil 12-12-2026 in testversie 1.0.2.
 
+## Functies (wens Neil 12-12-2026, Android én Windows)
+
+- **Groepen/mappen** (ook geneste uit KeePass), extra velden (`CustomField`, geheim = beschermd), notities en
+  bijlagen (Windows: openen/opslaan/toevoegen/verwijderen; Android: openen/opslaan). Verwijderen gaat naar de
+  prullenbak als de database die gebruikt (zoals KeePass), anders echt; een groep zonder prullenbak alleen als hij leeg is.
+- Samenvoegen (beide kanten): verplaatsing naar een andere groep reist mee via `LocationChanged`.
+- **Meerdere databases**: favorieten (`favorite` in de recente lijst), wisselen via de databasenaam bovenaan.
+- **Hoofdwachtwoord nooit meer vragen**: `hello_days`/`biometricDays` = 0.
+- **Duidelijke lijst**: gekleurd rondje met de eerste letter (kleur = Java `hashCode` van de titel, gelijk op beide).
+- **Invullen**: Android `autofill/` (invuldienst + opslaan); Windows `nvict_pass/browser/`: koppeling met de
+  extensie **KeePassXC-Browser** (keuze Neil). `NVict_Pass_Browser.exe` (consoleprogramma in dezelfde map, tweede EXE
+  in de spec) is de native-messaging-host: doet de NaCl-versleuteling (`protocol.py`, versie "2.7.6" zodat de extensie
+  geen passkeys vraagt) en stuurt verzoeken via een named pipe (`nvict-pass-browser-<hash gebruiker>`) naar het
+  venster (`server.py`, `BrowserBridge`). Koppelen vraagt altijd bevestiging; koppelingen staan in
+  `settings.browser_keys` per databasehash (SHA-256 van de root-UUID, zoals KeePassXC). Aanmelden in HKCU voor
+  Chrome/Edge/Brave/Chromium/Vivaldi/Firefox (`register.py`); de installer meldt af bij verwijderen. Neemt de
+  registratie van KeePassXC over als die er is (melding in het venster). Store-versie: register is afgeschermd,
+  waarschijnlijk werkt het daar niet (melding). **Niet in een echte browser getest**; wel tests met een nagebootste
+  extensie (`tests/test_browser.py`) en een rooktest van de gebouwde exe (`tests/smoke_browser_host.py`).
+
 ## Huisstijl
 
 - Pictogram in de stijl van NVict Auth (wens Neil 12-12-2026): donker vlak `#0F0F18`, schild met cyaan rand
@@ -54,6 +74,8 @@ Android-app in één repo. Gestart 12-12-2026.
 ## Stand (12-12-2026)
 
 - Windows-programma: tests en testbuild in GitHub Actions slagen; nog niet via `_nvict_build` op Neils pc gebouwd.
-- Android: testversie 1.0.2 crashte bij Database openen; opgelost (fragment). Niet op een toestel getest.
+- Android: testversie 1.0.2 crashte bij Database openen; opgelost (fragment). Functies van 12-12-2026 gebouwd en door
+  de tests, **niet op een toestel getest** (groepen, bijlagen, invuldienst, wisselen, wachtwoord wijzigen).
+- Windows: functies van 12-12-2026 getest met pytest en offscreen schermafdrukken; niet op een echte pc getest.
 - Nog te doen door Neil: keystore ook op de NAS bewaren, naam reserveren in Partner Center,
   Play Console-app aanmaken, schermafbeeldingen, productpagina op nvict.nl.

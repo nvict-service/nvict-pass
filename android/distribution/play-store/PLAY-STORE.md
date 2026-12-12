@@ -13,7 +13,7 @@ NVict Pass - wachtwoordkluis
 **Korte beschrijving** (max. 80 tekens)
 
 ```
-Al je wachtwoorden versleuteld op één plek. KeePass-formaat, geen advertenties.
+Wachtwoorden versleuteld op één plek en automatisch invullen. Geen advertenties.
 ```
 
 **Volledige beschrijving** (max. 4000 tekens)
@@ -29,21 +29,30 @@ VEILIG VERSLEUTELD
 
 SNEL ONTGRENDELEN
 • Ontgrendelen met je vingerafdruk of gezicht
-• Om de 7 dagen (instelbaar) vraagt de app toch je hoofdwachtwoord, zodat je het niet vergeet
+• Om de 7 dagen (instelbaar, of nooit) vraagt de app toch je hoofdwachtwoord, zodat je het niet vergeet
 • Automatisch vergrendelen als de app in de achtergrond staat
 
 NOODBLAD
 • Bij een nieuwe database maak je een noodblad om af te drukken, met lege vakken voor je hoofdwachtwoord
 • Gebruik je een sleutelbestand, dan staat er een herstelcode op. Ben je het sleutelbestand kwijt, dan maak je het met die code opnieuw
 
+AUTOMATISCH INVULLEN
+• NVict Pass herkent inlogvelden in apps en in Chrome en vult ze voor je in
+• Nieuwe inloggegevens? De app biedt aan ze meteen op te slaan
+• Kies je een item voor een app, dan onthoudt NVict Pass dat voor de volgende keer
+
 WACHTWOORDEN BEHEREN
-• Titel, gebruikersnaam, wachtwoord en website per item
-• Zoeken, kopiëren met één tik; het klembord wordt na 30 seconden (instelbaar) gewist
+• Groepen en mappen, ook die je in KeePass hebt gemaakt
+• Titel, gebruikersnaam, wachtwoord, website, notities en extra velden per item
+• Bijlagen uit KeePass bekijken en openen
+• Zoeken in alle groepen, kopiëren met één tik; het klembord wordt na 30 seconden (instelbaar) gewist
 • Sterke wachtwoorden maken met de generator, met een meter voor de sterkte
+• Hoofdwachtwoord wijzigen
 
 OP AL JE APPARATEN
 • Zet je database in OneDrive, Google Drive, Dropbox, Synology Drive of Nextcloud en open hem via die app
 • Gebruik hem ook met NVict Pass voor Windows
+• Meerdere databases (bijvoorbeeld privé en zakelijk), met favorieten op het beginscherm
 • Wijzigingen van verschillende apparaten worden vanzelf samengevoegd
 • De laatste 5 versies van je database blijven als reservekopie in de app bewaard
 
@@ -63,7 +72,7 @@ NVict Pass - password vault
 **Short description**
 
 ```
-All your passwords encrypted in one place. KeePass format, no ads.
+Passwords encrypted in one place, with autofill. KeePass format, no ads.
 ```
 
 **Full description**
@@ -79,21 +88,30 @@ SECURELY ENCRYPTED
 
 QUICK UNLOCK
 • Unlock with your fingerprint or face
-• Every 7 days (adjustable) the app still asks for your master password, so you do not forget it
+• Every 7 days (adjustable, or never) the app still asks for your master password, so you do not forget it
 • Locks automatically when the app is in the background
 
 EMERGENCY SHEET
 • When you create a database, you make an emergency sheet to print, with empty boxes for your master password
 • If you use a key file, the sheet also has a recovery code. Lost the key file? Recreate it with that code
 
+AUTOFILL
+• NVict Pass recognises login fields in apps and in Chrome and fills them in for you
+• New login details? The app offers to save them right away
+• Pick an item for an app once, and NVict Pass remembers it for next time
+
 MANAGE YOUR PASSWORDS
-• Title, user name, password and website for each item
-• Search, copy with one tap; the clipboard is cleared after 30 seconds (adjustable)
+• Groups and folders, including the ones you made in KeePass
+• Title, user name, password, website, notes and extra fields for each item
+• View and open attachments from KeePass
+• Search all groups, copy with one tap; the clipboard is cleared after 30 seconds (adjustable)
 • Create strong passwords with the generator, with a strength meter
+• Change your master password
 
 ON ALL YOUR DEVICES
 • Put your database in OneDrive, Google Drive, Dropbox, Synology Drive or Nextcloud and open it through that app
 • Use it with NVict Pass for Windows as well
+• Multiple databases (for example private and business), with favourites on the start screen
 • Changes from different devices are merged automatically
 • The last 5 versions of your database are kept in the app as a backup
 
@@ -114,11 +132,12 @@ NVict Service from Sluis (the Netherlands) helps people and businesses with IT. 
 telefoon geeft een zwart beeld. Maak ze met een testbuild waarin dat even uit staat, of in de Android-emulator.
 Gebruik altijd een **testdatabase met verzonnen items**, nooit je eigen wachtwoorden of gegevens van klanten.
 
-1. Beginscherm met Database openen / Nieuwe database maken
+1. Beginscherm met favorieten
 2. Ontgrendelen met vingerafdruk
-3. De lijst met items
-4. Een item bewerken met de generator
-5. Het noodblad
+3. De lijst met groepen en items
+4. Een item met extra velden en een bijlage
+5. Automatisch invullen in een app (lijst onder het inlogveld)
+6. Een item bewerken met de generator
 
 **Overige gegevens**
 

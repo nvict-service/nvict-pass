@@ -7,6 +7,8 @@ Eenvoudige, veilige wachtwoordkluis van NVict Service, voor Windows en Android.
 - **Windows Hello / vingerafdruk:** snel ontgrendelen; om de 7 dagen (instelbaar) toch het hoofdwachtwoord.
 - **Sleutelbestand:** optioneel, in het KeePass 2.0-formaat.
 - **Generator:** cryptografisch willekeurige wachtwoorden.
+- **Groepen, extra velden en bijlagen** zoals in KeePass; meerdere databases met favorieten.
+- **Invullen:** op Android via de invuldienst (apps en Chrome), op Windows via de browserextensie KeePassXC-Browser.
 - **Delen tussen apparaten:** zet de database in OneDrive, Google Drive, Dropbox, Synology Drive, Nextcloud of een netwerkmap. Wijzigingen van verschillende apparaten worden automatisch samengevoegd (zoals KeePassXC: per item de nieuwste versie, verwijderingen reizen mee).
 
 ## Mappen
@@ -15,6 +17,7 @@ Eenvoudige, veilige wachtwoordkluis van NVict Service, voor Windows en Android.
 |---|---|
 | `nvict_pass/core` | Database, samenvoegen, sleutelbestand, generator, Windows Hello, cloudmappen |
 | `nvict_pass/ui` | Windows-app (PySide6) |
+| `nvict_pass/browser` | Browserkoppeling (KeePassXC-Browser, native messaging; `NVict_Pass_Browser.exe`) |
 | `tests` | Tests (`python -m pytest tests`) |
 | `msix` | Microsoft Store-pakket (manifest, afbeeldingen, teksten); `make_icon.py` maakt het pictogram |
 | `legal`, `web` | Privacyverklaring en disclaimer, en de webpagina's die daaruit gemaakt worden |
