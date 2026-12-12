@@ -83,6 +83,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
     implementation("androidx.lifecycle:lifecycle-process:2.11.0")
+    // biometric 1.1.0 trekt fragment 1.2.5 mee. Die oude FragmentActivity weigert de verzoekcodes
+    // van de bestandskiezer (ActivityResult-API): "Can only use lower 16 bits for requestCode".
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
     implementation("androidx.biometric:biometric:1.1.0")
 
     // KeePass (KDBX) lezen en schrijven (MIT)
