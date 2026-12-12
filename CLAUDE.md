@@ -1,0 +1,56 @@
+# NVict Pass — overdracht voor een nieuwe sessie
+
+Eigen wachtwoordkluis van Neil Verschoore (NVict Service): KeePass-formaat (KDBX 4), Windows-programma en
+Android-app in één repo. Gestart 12-12-2026.
+
+> **Werkwijze met Neil** (zelfde als `nvict-auth` en `nvict-planning`): communicatie in het Nederlands; code in één
+> keer definitief. Release-link altijd als `https://github.com/nvict-service/nvict-pass/releases/tag/<tag>`
+> (geen directe downloadlink). Commits, release-notes en bestanden **zonder enige verwijzing naar Claude of de
+> chatsessie**. Commit-auteur = Neil: `git config user.name "Neil Verschoore"` en
+> `git config user.email "250683547+nvict-service@users.noreply.github.com"`. Eerlijk melden wat niet op een toestel
+> of pc getest is. Klantgegevens nooit in de repo, ook niet in testdata of schermafbeeldingen.
+
+## Repo
+
+- `nvict-service/nvict-pass`, branch `main`, GPL-3.0. Bedoeld als **publieke** repo (zoals `nvict-pdf-reader`, nodig
+  voor SignPath); daarom staat er **geen** keystore of wachtwoord in de repo, alleen in GitHub-secrets.
+- `nvict_pass/core` (database, samenvoegen, sleutelbestand, generator, Windows Hello via pywinrt + DPAPI, cloudmappen),
+  `nvict_pass/ui` (PySide6), `tests/`, `android/` (Kotlin/Compose + kotpass), `msix/`, `legal/`, `web/`.
+
+## Windows: bouwen en publiceren (zoals de andere NVict-programma's)
+
+- Release lokaal op Neils pc via `_nvict_build` (repo `nvict-build`, app-id `NVictPass`, map `NVict-Pass`):
+  `python build.py` = exe (PyInstaller, `NVict_Pass.spec`), ondertekenen, installer (`NVict_Pass.iss`,
+  disclaimer accepteren via `LicenseFile=legal\disclaimer.txt`), controle, MSIX, `nvict_pass_version.json`
+  (met sha256) en kopie naar de websitemap `nvict-web\software\NVict_Pass\` (+ `updates\`), inclusief
+  `web/privacy.html` en `web/disclaimer.html`. Neil zet die map zelf online; **niet** via FTP.
+- Versie in `version.py` (`APP_VERSION`), wijzigingen in `release_notes.txt` ("Wat is er nieuw in NVict Pass x:",
+  u-vorm). `version_info.txt` maakt `_nvict_build`.
+- Updatecontrole (`ui/updates.py`): alleen https van nvict.nl, sha256 van de download; doet niets in de Store-versie.
+- Store: `msix/STORE_INDIENEN.md` (stand, Partner Center, teksten). `msix_identity_name` nog niet gecontroleerd.
+- GitHub Actions `windows.yml`: alleen tests + PyInstaller-testbuild als artifact (geen release).
+
+## Android
+
+- `.github/workflows/android.yml`, alleen bij wijzigingen in `android/`: tests, APK + AAB. Met de secrets
+  `KEYSTORE_BASE64`/`KEYSTORE_PASSWORD` (alias `nvict-pass`) release `android-v1.0.<run>`, anders testversie
+  `android-test-1.0.<run>` (debug). Met `PLAY_SERVICE_ACCOUNT_JSON` gaat de AAB naar de interne test van Google Play.
+  Details: `android/LEESMIJ.md`, Play-teksten: `android/distribution/play-store/PLAY-STORE.md`.
+- `androidx.fragment` 1.8.5 expliciet: zonder dat crasht de app bij de bestandskiezer (biometric 1.1.0 trekt
+  fragment 1.2.5 mee; "Can only use lower 16 bits for requestCode"). Gemeld door Neil 12-12-2026 in testversie 1.0.2.
+
+## Huisstijl
+
+- Pictogram in de stijl van NVict Auth (wens Neil 12-12-2026): donker vlak `#0F0F18`, schild met cyaan rand
+  `#00D4F8` en paarse vulling `#8559A6`, witte sleutel. Bron: `msix/make_icon.py` (maakt `favicon.ico`, `logo.png`,
+  `msix/logo_1024.png`, Store-tegels, Play-icoon, logo in de app); daarna `python msix/make_assets.py`. Android:
+  vector `res/drawable/ic_launcher_foreground.xml` (+ `ic_launcher_monochrome.xml`) met dezelfde vormen.
+- Privacyverklaring en disclaimer: `legal/*.txt` (UTF-8 met BOM) → in het programma (Over), de installer en via
+  `python web/make_pages.py` op de website. De Android-app linkt naar de webpagina's.
+
+## Stand (12-12-2026)
+
+- Windows-programma: tests en testbuild in GitHub Actions slagen; nog niet via `_nvict_build` op Neils pc gebouwd.
+- Android: testversie 1.0.2 crashte bij Database openen; opgelost (fragment). Niet op een toestel getest.
+- Nog te doen door Neil: repo publiek zetten, keystore-secrets zetten, naam reserveren in Partner Center,
+  Play Console-app aanmaken, schermafbeeldingen, productpagina op nvict.nl.

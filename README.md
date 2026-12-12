@@ -16,7 +16,8 @@ Eenvoudige, veilige wachtwoordkluis van NVict Service, voor Windows en Android.
 | `nvict_pass/core` | Database, samenvoegen, sleutelbestand, generator, Windows Hello, cloudmappen |
 | `nvict_pass/ui` | Windows-app (PySide6) |
 | `tests` | Tests (`python -m pytest tests`) |
-| `msix` | Microsoft Store-pakket (manifest, afbeeldingen, teksten) |
+| `msix` | Microsoft Store-pakket (manifest, afbeeldingen, teksten); `make_icon.py` maakt het pictogram |
+| `legal`, `web` | Privacyverklaring en disclaimer, en de webpagina's die daaruit gemaakt worden |
 | `android` | Android-app (Kotlin/Compose, kotpass) |
 
 ## Windows
@@ -28,10 +29,20 @@ Release via `_nvict_build` (zoals de andere NVict-programma's): `python build.py
 
 GitHub Actions test en bouwt bij elke push een testversie (artifact *NVict_Pass-windows-testbuild*).
 
+Microsoft Store: zie `msix/STORE_INDIENEN.md`.
+
 ## Android
 
-GitHub Actions bouwt bij elke push in `android/` een APK. Met de secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`
-(en eventueel `KEY_ALIAS`) wordt het een ondertekende release, anders een testversie.
+GitHub Actions bouwt bij elke push in `android/` een APK en een AAB. Met de secrets `KEYSTORE_BASE64` en
+`KEYSTORE_PASSWORD` wordt het een ondertekende release (`android-v1.0.<nummer>`) en gaat de AAB, met
+`PLAY_SERVICE_ACCOUNT_JSON`, naar de interne test van Google Play; anders komt er een testversie.
+Zie `android/LEESMIJ.md`.
+
+## Privacy en disclaimer
+
+De teksten staan in `legal/`. Ze staan in het programma (Over NVict Pass), de installer vraagt akkoord met de
+disclaimer, en `python web/make_pages.py` maakt er de webpagina's van (`web/`), die met een release naar
+`nvict.nl/software/NVict_Pass/` gaan. De Android-app linkt daarnaar.
 
 ## Licentie
 

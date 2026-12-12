@@ -25,11 +25,12 @@ ftp_updates_subdir: /updates
 download_url: "https://www.nvict.nl/software/NVict_Pass/NVict_Pass_Setup.exe"
 update_check_url: "https://www.nvict.nl/software/updates/nvict_pass_version.json"
 
-setup_signed: false
+setup_signed: true
 
-# Microsoft Store (MSIX). Reserveer eerst de naam "NVict Pass" in Partner Center en
-# controleer daarna Identity Name en Publisher bij Productbeheer > Productidentiteit.
-# De Publisher is dezelfde als bij NVict Reader (zelfde ontwikkelaarsaccount).
+# Microsoft Store (MSIX) - stap 'msix' bouwt Output/NVictPass.msix. Zie msix/STORE_INDIENEN.md.
+# msix_identity_name is nog een GOK: na het reserveren van de naam controleren in Partner Center
+# (Productbeheer > Productidentiteit). De uitgever is hetzelfde account als NVict Reader, Sync en
+# de System Tool.
 msix_enabled: true
 msix_identity_name: NVictService.NVictPass
 msix_publisher: "CN=A36E9A1E-09A9-46C1-B87A-710DA70C8CBB"
