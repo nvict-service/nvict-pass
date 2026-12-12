@@ -22,7 +22,7 @@ Android-app in één repo. Gestart 12-12-2026.
 ## Windows: bouwen en publiceren (zoals de andere NVict-programma's)
 
 - Release lokaal op Neils pc via `_nvict_build` (repo `nvict-build`, app-id `NVictPass`, map `NVict-Pass`):
-  `python build.py --no-sign` = exe (PyInstaller, `NVict_Pass.spec`), installer (niet ondertekend, `setup_signed: false`) (`NVict_Pass.iss`,
+  `python build.py --no-sign` = exe (PyInstaller, `NVict_Pass.spec`), installer (`NVict_Pass.iss`, niet ondertekend: `setup_signed: false`;
   disclaimer accepteren via `LicenseFile=legal\disclaimer.txt`), controle, MSIX, `nvict_pass_version.json`
   (met sha256) en kopie naar de websitemap `nvict-web\software\NVict_Pass\` (+ `updates\`), inclusief
   `web/privacy.html` en `web/disclaimer.html`. Neil zet die map zelf online; **niet** via FTP.
