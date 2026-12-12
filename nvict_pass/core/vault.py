@@ -1,0 +1,383 @@
+# -*- coding: utf-8 -*-
+"""De versleutelde database (KDBX 4, KeePass-formaat).
+
+Belangrijkste keuzes:
+- Nieuwe databases: AES-256 met Argon2id (64 MiB, 5 rondes, 2 threads). Die
+  instellingen zijn bewust vast, zodat ontgrendelen op een telefoon ook vlot gaat.
+- Ontgrendelen gaat altijd via de samengestelde sleutel (wachtwoord + sleutelbestand).
+  Zo kan Windows Hello die sleutel bewaren in plaats van het wachtwoord zelf.
+- Opslaan is veilig: eerst controleren of het bestand intussen door een ander
+  apparaat is gewijzigd (dan samenvoegen), daarna naar een tijdelijk bestand
+  schrijven, dat controleren en pas dan het origineel vervangen. De vorige
+  versie gaat naar de lokale back-upmap (laatste 5).
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import os
+import re
+import secrets
+import time
+import uuid as uuidlib
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+import argon2
+from pykeepass import PyKeePass
+from pykeepass.exceptions import CredentialsError, HeaderChecksumError, PayloadChecksumError
+from pykeepass.kdbx_parsing import KDBX
+from pykeepass.kdbx_parsing.common import aes_kdf, compute_key_composite
+from pykeepass.kdbx_parsing.kdbx4 import kdf_uuids
+from pykeepass.pykeepass import BLANK_DATABASE_LOCATION, BLANK_DATABASE_PASSWORD
+
+from . import merge as mergemod
+from .paths import backups_dir
+
+ARGON2_MEMORY = 64 * 1024 * 1024
+ARGON2_ITERATIONS = 5
+ARGON2_PARALLELISM = 2
+BACKUPS_TO_KEEP = 5
+
+
+class VaultError(Exception):
+    """Algemene fout bij openen of opslaan."""
+
+
+class WrongKeyError(VaultError):
+    """Hoofdwachtwoord of sleutelbestand klopt niet."""
+
+
+class NotADatabaseError(VaultError):
+    """Het bestand is geen (leesbare) KeePass-database."""
+
+
+class MasterKeyChangedElsewhere(VaultError):
+    """Het bestand is op een ander apparaat met een andere sleutel opgeslagen."""
+
+
+@dataclass
+class EntryData:
+    uuid: str
+    title: str
+    username: str
+    password: str
+    url: str
+    modified: datetime | None = None
+
+
+@dataclass
+class SaveResult:
+    merged: bool = False
+    merge: mergemod.MergeResult | None = None
+
+
+# ------------------------------------------------------------------ sleutels
+
+def composite_key(password: str, keyfile_bytes: bytes | None = None) -> bytes:
+    """De samengestelde sleutel zoals KeePass hem berekent."""
+    keyfile = io.BytesIO(keyfile_bytes) if keyfile_bytes else None
+    return compute_key_composite(password=password, keyfile=keyfile)
+
+
+def _transform(kdbx, composite: bytes) -> bytes:
+    header = kdbx.header.value
+    if header.major_version >= 4:
+        params = header.dynamic_header.kdf_parameters.data.dict
+        kdf = params["$UUID"].value
+        if kdf in (kdf_uuids["argon2"], kdf_uuids["argon2id"]):
+            return argon2.low_level.hash_secret_raw(
+                secret=composite,
+                salt=params["S"].value,
+                hash_len=32,
+                type=argon2.low_level.Type.ID if kdf == kdf_uuids["argon2id"] else argon2.low_level.Type.D,
+                time_cost=params["I"].value,
+                memory_cost=params["M"].value // 1024,
+                parallelism=params["P"].value,
+                version=params["V"].value,
+            )
+        if kdf == kdf_uuids["aeskdf"]:
+            return aes_kdf(params["S"].value, params["R"].value, composite)
+        raise VaultError("Onbekende sleutelafleiding in dit bestand.")
+    dyn = header.dynamic_header
+    return aes_kdf(dyn.transform_seed.data, dyn.transform_rounds.data, composite)
+
+
+def _load(data: bytes, composite: bytes) -> PyKeePass:
+    try:
+        header_only = KDBX.parse_stream(
+            io.BytesIO(data), password=None, keyfile=None, transformed_key=None, decrypt=False
+        )
+    except Exception as exc:  # construct geeft diverse fouten bij een vreemd bestand
+        raise NotADatabaseError("Dit bestand is geen KeePass-database.") from exc
+    transformed = _transform(header_only, composite)
+    try:
+        return PyKeePass(io.BytesIO(data), transformed_key=transformed)
+    except CredentialsError as exc:
+        raise WrongKeyError("Het hoofdwachtwoord of het sleutelbestand klopt niet.") from exc
+    except (HeaderChecksumError, PayloadChecksumError) as exc:
+        raise NotADatabaseError("Het bestand is beschadigd of geen KeePass-database.") from exc
+
+
+def _build(kp: PyKeePass, composite: bytes) -> bytes:
+    """Versleutel de database met verse zouten en IV's."""
+    header = kp.kdbx.header.value
+    if header.major_version >= 4:
+        header.dynamic_header.kdf_parameters.data.dict["S"].value = secrets.token_bytes(32)
+    else:
+        header.dynamic_header.transform_seed.data = secrets.token_bytes(32)
+    transformed = _transform(kp.kdbx, composite)
+    buffer = io.BytesIO()
+    kp.save(buffer, transformed_key=transformed)  # pykeepass vernieuwt master seed en IV's
+    return buffer.getvalue()
+
+
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+# ------------------------------------------------------------------ bestanden
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+    # Een sync-programma (OneDrive, Google Drive, ...) kan het bestand heel even
+    # vasthouden. Dan een paar keer opnieuw proberen.
+    last_error: Exception | None = None
+    for _ in range(10):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError as exc:
+            last_error = exc
+            time.sleep(0.3)
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    raise VaultError(f"Kan {path.name} niet opslaan: het bestand is in gebruik.") from last_error
+
+
+def _backup(path: Path, data: bytes) -> None:
+    tag = hashlib.sha256(str(path.resolve()).lower().encode("utf-8")).hexdigest()[:8]
+    folder = backups_dir() / f"{_safe_name(path.stem)}-{tag}"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y-%m-%d %H%M%S")
+    (folder / f"{_safe_name(path.stem)} {stamp}.kdbx").write_bytes(data)
+    backups = sorted(folder.glob("*.kdbx"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for old in backups[BACKUPS_TO_KEEP:]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+
+
+def _safe_name(name: str) -> str:
+    return re.sub(r"[^\w\- ]", "_", name).strip() or "database"
+
+
+# ------------------------------------------------------------------ Vault
+
+class Vault:
+    def __init__(self, path: Path, kp: PyKeePass, composite: bytes, fingerprint: str):
+        self.path = Path(path)
+        self._kp = kp
+        self._composite = bytearray(composite)
+        self._fingerprint = fingerprint
+
+    # --- openen en aanmaken ------------------------------------------------
+
+    @classmethod
+    def open(cls, path: str | Path, composite: bytes) -> "Vault":
+        path = Path(path)
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError as exc:
+            raise VaultError(f"Het bestand {path} bestaat niet (meer).") from exc
+        kp = _load(data, composite)
+        return cls(path, kp, composite, _digest(data))
+
+    @classmethod
+    def create(cls, path: str | Path, composite: bytes, name: str) -> "Vault":
+        path = Path(path)
+        kp = PyKeePass(BLANK_DATABASE_LOCATION, password=BLANK_DATABASE_PASSWORD)
+        params = kp.kdbx.header.value.dynamic_header.kdf_parameters.data.dict
+        params["$UUID"].value = kdf_uuids["argon2id"]
+        params["M"].value = ARGON2_MEMORY
+        params["I"].value = ARGON2_ITERATIONS
+        params["P"].value = ARGON2_PARALLELISM
+        params["V"].value = 0x13
+        kp.database_name = name
+        kp.root_group.name = name
+        meta = kp.tree.getroot().find("Meta")
+        recycle = meta.find("RecycleBinEnabled")
+        if recycle is not None:
+            recycle.text = "False"
+        generator = meta.find("Generator")
+        if generator is not None:
+            generator.text = "NVict Pass"
+        data = _build(kp, composite)
+        _load(data, composite)  # controle: is het resultaat te openen?
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write(path, data)
+        return cls(path, _load(data, composite), composite, _digest(data))
+
+    # --- eigenschappen -----------------------------------------------------
+
+    @property
+    def name(self) -> str:
+        return self._kp.database_name or self.path.stem
+
+    def composite(self) -> bytes:
+        return bytes(self._composite)
+
+    def lock(self) -> None:
+        """Sleutel uit het geheugen wissen (zo goed als Python dat toelaat)."""
+        for i in range(len(self._composite)):
+            self._composite[i] = 0
+        self._kp = None
+
+    @property
+    def locked(self) -> bool:
+        return self._kp is None
+
+    # --- items -------------------------------------------------------------
+
+    def _visible_entries(self):
+        kp = self._kp
+        bin_group = kp.recyclebin_group
+        for entry in kp.entries:
+            if bin_group is not None and _in_group(entry, bin_group):
+                continue
+            yield entry
+
+    def entries(self) -> list[EntryData]:
+        result = [_to_data(e) for e in self._visible_entries()]
+        result.sort(key=lambda e: (e.title or "").lower())
+        return result
+
+    def _find(self, uid: str):
+        entry = self._kp.find_entries(uuid=uuidlib.UUID(uid), first=True)
+        if entry is None:
+            raise VaultError("Dit item bestaat niet meer (misschien verwijderd op een ander apparaat).")
+        return entry
+
+    def get(self, uid: str) -> EntryData:
+        return _to_data(self._find(uid))
+
+    def add(self, title: str, username: str, password: str, url: str) -> str:
+        entry = self._kp.add_entry(
+            self._kp.root_group, title or "", username or "", password or "", url=url or None,
+            force_creation=True,
+        )
+        self.save()
+        return str(entry.uuid)
+
+    def update(self, uid: str, title: str, username: str, password: str, url: str) -> None:
+        entry = self._find(uid)
+        if (entry.title or "", entry.username or "", entry.password or "", entry.url or "") == (
+            title or "", username or "", password or "", url or ""
+        ):
+            return
+        entry.save_history()
+        entry.title = title or ""
+        entry.username = username or ""
+        entry.password = password or ""
+        entry.url = url or ""
+        entry.touch(modify=True)
+        self.save()
+
+    def delete(self, uid: str) -> None:
+        entry = self._find(uid)
+        self._kp.delete_entry(entry)
+        mergemod.record_deletion(self._kp, mergemod.uuid_text(entry.uuid))
+        self.save()
+
+    # --- opslaan en synchroniseren -----------------------------------------
+
+    def _read_current(self) -> bytes | None:
+        try:
+            return self.path.read_bytes()
+        except FileNotFoundError:
+            return None
+
+    def _load_other(self, data: bytes) -> PyKeePass:
+        try:
+            return _load(data, bytes(self._composite))
+        except WrongKeyError as exc:
+            raise MasterKeyChangedElsewhere(
+                "Het hoofdwachtwoord of sleutelbestand van deze database is op een ander apparaat "
+                "gewijzigd. Vergrendel NVict Pass en ontgrendel opnieuw met de nieuwe gegevens. "
+                "Je laatste wijziging is niet opgeslagen."
+            ) from exc
+
+    def has_changed_on_disk(self) -> bool:
+        current = self._read_current()
+        return current is not None and _digest(current) != self._fingerprint
+
+    def refresh(self) -> mergemod.MergeResult | None:
+        """Wijzigingen van een ander apparaat ophalen. Geeft None als er niets veranderd is."""
+        current = self._read_current()
+        if current is None or _digest(current) == self._fingerprint:
+            return None
+        other = self._load_other(current)
+        result = mergemod.merge_into(self._kp, other)
+        self._fingerprint = _digest(current)
+        if result.local_has_more:
+            self._write(current)
+        return result
+
+    def save(self) -> SaveResult:
+        current = self._read_current()
+        outcome = SaveResult()
+        if current is not None and _digest(current) != self._fingerprint:
+            other = self._load_other(current)
+            outcome.merge = mergemod.merge_into(self._kp, other)
+            outcome.merged = True
+        self._write(current)
+        return outcome
+
+    def _write(self, current: bytes | None) -> None:
+        data = _build(self._kp, bytes(self._composite))
+        _load(data, bytes(self._composite))  # controle vóór het origineel wordt vervangen
+        if current is not None:
+            try:
+                _backup(self.path, current)
+            except OSError:
+                pass  # een mislukte back-up mag opslaan niet tegenhouden
+        _atomic_write(self.path, data)
+        self._fingerprint = _digest(data)
+
+    def change_master_key(self, new_composite: bytes) -> None:
+        """Nieuw hoofdwachtwoord en/of sleutelbestand instellen."""
+        self.refresh()
+        current = self._read_current()
+        self._composite = bytearray(new_composite)
+        self._write(current)
+
+
+def _in_group(entry, group) -> bool:
+    parent = entry.group
+    while parent is not None:
+        if parent.uuid == group.uuid:
+            return True
+        parent = parent.parentgroup
+    return False
+
+
+def _to_data(entry) -> EntryData:
+    modified = entry.mtime
+    if modified is not None and modified.tzinfo is None:
+        modified = modified.replace(tzinfo=timezone.utc)
+    return EntryData(
+        uuid=str(entry.uuid),
+        title=entry.title or "",
+        username=entry.username or "",
+        password=entry.password or "",
+        url=entry.url or "",
+        modified=modified,
+    )

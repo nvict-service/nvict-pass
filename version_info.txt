@@ -1,0 +1,31 @@
+# Version-resource voor NVict_Pass.exe (zodat Windows "NVict Pass" toont in plaats van "Python").
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=(1, 0, 0, 0),
+    prodvers=(1, 0, 0, 0),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0),
+  ),
+  kids=[
+    StringFileInfo([
+      StringTable(
+        u'040904B0',
+        [
+          StringStruct(u'CompanyName',      u'NVict Service'),
+          StringStruct(u'FileDescription',  u'NVict Pass'),
+          StringStruct(u'FileVersion',      u'1.0.0.0'),
+          StringStruct(u'InternalName',     u'NVictPass'),
+          StringStruct(u'LegalCopyright',   u'Copyright 2026 NVict Service'),
+          StringStruct(u'OriginalFilename', u'NVict_Pass.exe'),
+          StringStruct(u'ProductName',      u'NVict Pass'),
+          StringStruct(u'ProductVersion',   u'1.0.0.0'),
+        ]
+      )
+    ]),
+    VarFileInfo([VarStruct(u'Translation', [1033, 1200])])
+  ]
+)

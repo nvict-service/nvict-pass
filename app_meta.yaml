@@ -1,0 +1,40 @@
+# Metadata voor _nvict_build/release.py (zie _nvict_build/README.md).
+
+app_id: NVictPass
+app_name: "NVict Pass"
+app_publisher: "NVict Service"
+app_url: "https://www.nvict.nl/software/NVict_Pass/"
+app_copyright: "Copyright 2026 NVict Service"
+
+# Bronbestanden
+spec_file: NVict_Pass.spec
+installer_script: NVict_Pass.iss
+release_notes: release_notes.txt
+icon: favicon.ico
+version_module: version
+
+# Output namen (one-folder build: dist/NVict_Pass/NVict_Pass.exe)
+exe_name: NVict_Pass.exe
+exe_subdir: NVict_Pass
+setup_name: NVict_Pass_Setup.exe
+version_json_name: nvict_pass_version.json
+
+ftp_subdir: /NVict_Pass
+ftp_updates_subdir: /updates
+
+download_url: "https://www.nvict.nl/software/NVict_Pass/NVict_Pass_Setup.exe"
+update_check_url: "https://www.nvict.nl/software/updates/nvict_pass_version.json"
+
+setup_signed: false
+
+# Microsoft Store (MSIX). Reserveer eerst de naam "NVict Pass" in Partner Center en
+# controleer daarna Identity Name en Publisher bij Productbeheer > Productidentiteit.
+# De Publisher is dezelfde als bij NVict Reader (zelfde ontwikkelaarsaccount).
+msix_enabled: true
+msix_identity_name: NVictService.NVictPass
+msix_publisher: "CN=A36E9A1E-09A9-46C1-B87A-710DA70C8CBB"
+msix_publisher_display_name: "NVict Service"
+msix_display_name: "NVict Pass"
+msix_name: NVictPass.msix
+
+github_repo: nvict-pass

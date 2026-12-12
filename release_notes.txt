@@ -1,0 +1,7 @@
+Eerste versie van NVict Pass:
+- Versleutelde wachtwoordkluis in het KeePass-formaat (KDBX 4, AES-256 met Argon2id)
+- Noodblad om af te drukken bij een nieuwe database
+- Ontgrendelen met Windows Hello
+- Optioneel sleutelbestand met herstelcode
+- Sterke wachtwoordgenerator
+- Database delen met Android en andere pc's via OneDrive, Google Drive, Dropbox, Synology Drive of Nextcloud, met automatisch samenvoegen
