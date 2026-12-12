@@ -45,6 +45,18 @@ import java.util.Locale
 import java.util.UUID
 import nl.nvict.pass.ui.ICONS
 
+/**
+ * Item aanpassen zonder de tijden te overschrijven. (kotpass' `modifyEntry` zet na het blok altijd de oude tijden
+ * terug met alleen een nieuwe wijzigtijd; daardoor ging een gewijzigde vervaldatum verloren.) Het blok moet zelf
+ * `lastModificationTime` bijwerken. De volgorde van de items blijft gelijk.
+ */
+internal fun KeePassDatabase.editEntry(uuid: UUID, block: Entry.() -> Entry): KeePassDatabase {
+    fun Group.edit(): Group =
+        if (entries.any { it.uuid == uuid }) copy(entries = entries.map { if (it.uuid == uuid) it.block() else it })
+        else copy(groups = groups.map { it.edit() })
+    return modifyContent { copy(group = group.edit()) }
+}
+
 class WrongKeyException : Exception()
 class NotADatabaseException : Exception()
 class KeyChangedElsewhereException : Exception()
@@ -250,7 +262,7 @@ class Vault private constructor(
         if (!changed && !moved) return
         if (changed) {
             val now = Instant.now()
-            db = db.modifyEntry(uuid) {
+            db = db.editEntry(uuid) {
                 withHistory {
                     val base = (times ?: TimeData.create(now)).copy(lastModificationTime = now, lastAccessTime = now)
                     val updated = copy(
@@ -289,7 +301,7 @@ class Vault private constructor(
         val entry = findEntry(uuid) ?: return
         if ((entry.customData[FAVORITE] != null) == favorite) return
         val now = Instant.now()
-        db = db.modifyEntry(uuid) {
+        db = db.editEntry(uuid) {
             copy(
                 customData = if (favorite) customData + (FAVORITE to CustomDataValue("1", now)) else customData - FAVORITE,
                 times = (times ?: TimeData.create(now)).copy(lastModificationTime = now),
@@ -318,7 +330,7 @@ class Vault private constructor(
         val old = sortedHistory(entry).getOrNull(index)
             ?: throw StorageException(T("Deze versie bestaat niet meer.", "This version no longer exists."))
         val now = Instant.now()
-        db = db.modifyEntry(uuid) {
+        db = db.editEntry(uuid) {
             withHistory {
                 val iconName = old.customData[IconStore.ICON_KEY]
                 copy(

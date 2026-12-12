@@ -135,6 +135,20 @@ class FeaturesTest {
     }
 
     @Test
+    fun expiryChangeIsKeptWhenEditing() {
+        val start = Instant.parse("2026-01-01T00:00:00Z")
+        val expired = Instant.parse("2026-12-01T23:59:00Z")
+        val entry = app.keemobile.kotpass.models.Entry(uuid = UUID.randomUUID(),
+            times = TimeData.create(start).copy(expiryTime = expired, expires = true))
+        var db = open(resource("windows.kdbx")).modifyParentGroup { copy(entries = entries + entry) }
+        val now = Instant.now()
+        db = db.editEntry(entry.uuid) { copy(times = times!!.copy(expires = false, expiryTime = null, lastModificationTime = now)) }
+        val saved = open(encode(db)).content.group.entries.first { it.uuid == entry.uuid }
+        assertEquals(false, saved.times!!.expires)
+        assertTrue(saved.times!!.lastModificationTime!! > start)
+    }
+
+    @Test
     fun cleanTags() {
         assertEquals(listOf("Werk", "bank"), Vault.cleanTags(listOf("Werk", " bank ", "werk", "")))
     }

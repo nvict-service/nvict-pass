@@ -716,6 +716,17 @@ internal fun EditScreen(vm: MainViewModel, state: UiState, uuid: UUID?) {
     var generator by remember { mutableStateOf(false) }
     val back = { if (uuid != null) vm.showDetail(uuid) else vm.showEntries() }
     BackHandler { back() }
+    /** Nieuw wachtwoord voor een (bijna) verlopen item: de vervaldatum schuift een jaar op (zichtbaar, aan te passen). */
+    fun setPassword(value: String) {
+        password = value
+        val e = existing ?: return
+        val original = e.expires ?: return
+        val soon = Instant.now().plus(java.time.Duration.ofDays(Health.EXPIRING_DAYS))
+        if (value != e.password && expires == original.toEpochMilli() && original.isBefore(soon)) {
+            expires = ZonedDateTime.now().plusYears(1).withHour(23).withMinute(59).toInstant().toEpochMilli()
+        }
+    }
+
     fun saveNow() {
         val names = fields.map { it.name.trim() }
         error = when {
@@ -772,7 +783,7 @@ internal fun EditScreen(vm: MainViewModel, state: UiState, uuid: UUID?) {
             OutlinedTextField(username, { username = it }, label = { Text(T("Gebruikersnaam", "Username")) },
                 singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false))
-            PasswordField(password, { password = it }, T("Wachtwoord", "Password"), trailingExtra = {
+            PasswordField(password, { setPassword(it) }, T("Wachtwoord", "Password"), trailingExtra = {
                 IconButton(onClick = { generator = true }) { Icon(Icons.Default.Autorenew, T("Genereer", "Generate")) }
             })
             StrengthMeter(password)
@@ -869,7 +880,7 @@ internal fun EditScreen(vm: MainViewModel, state: UiState, uuid: UUID?) {
             dismissButton = { TextButton(onClick = { pickingDate = false }) { Text(T("Annuleren", "Cancel")) } },
         ) { DatePicker(state = picker) }
     }
-    if (generator) GeneratorDialog(onClose = { generator = false }, onUse = { password = it; generator = false }, onCopy = null)
+    if (generator) GeneratorDialog(onClose = { generator = false }, onUse = { setPassword(it); generator = false }, onCopy = null)
     if (pickingGroup) GroupPicker(T("Groep kiezen", "Choose group"), state.groups, group,
         onClose = { pickingGroup = false }) { group = it; pickingGroup = false }
     editingField?.let { index ->

@@ -304,6 +304,8 @@ class EntryDialog(QDialog):
                 local = entry.expires.astimezone()
                 self.expires.setChecked(True)
                 self.expiry.setDate(QDate(local.year, local.month, local.day))
+            self._original_expiry = self.expiry.date() if entry.expires is not None else None
+            self.password.textChanged.connect(self._password_changed)
             for f in entry.fields:
                 self._add_field(f.name, f.value, f.protected)
             group = entry.group_uuid or group
@@ -386,6 +388,14 @@ class EntryDialog(QDialog):
             "tags": [t.strip() for t in self.tags.text().split(",") if t.strip()],
             "expires": self._expiry_value(),
         }
+
+    def _password_changed(self, text: str):
+        """Nieuw wachtwoord voor een (bijna) verlopen item: de vervaldatum schuift een jaar op (zichtbaar, aan te passen)."""
+        original = self._original_expiry
+        if (original is None or text == self._entry.password or not self.expires.isChecked()
+                or self.expiry.date() != original or original > QDate.currentDate().addDays(14)):
+            return
+        self.expiry.setDate(QDate.currentDate().addYears(1))
 
     def _expiry_value(self):
         if not self.expires.isChecked():
