@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import argon2
+from lxml import etree
 from pykeepass import PyKeePass
 from pykeepass.exceptions import CredentialsError, HeaderChecksumError, PayloadChecksumError
 from pykeepass.kdbx_parsing import KDBX
@@ -86,6 +87,14 @@ class EntryData:
     group_uuid: str = ""
     #: pad van de groep zonder de hoofdgroep, bv. "Werk / Klanten"; leeg = hoofdgroep
     group_path: str = ""
+
+
+@dataclass
+class TrashItem:
+    uuid: str
+    title: str
+    subtitle: str
+    is_group: bool
 
 
 @dataclass
@@ -420,14 +429,13 @@ class Vault:
                 return
 
     def delete(self, uid: str) -> None:
-        """Naar de prullenbak als de database die gebruikt (zoals KeePass), anders echt verwijderen."""
+        """Naar de prullenbak (zoals KeePass); staat het item al in de prullenbak, dan definitief weg."""
         entry = self._find(uid)
-        bin_group = self._bin()
-        if bin_group is not None and self._bin_enabled():
-            _move(self._kp, entry._element, bin_group._element)
-        else:
+        if self._in_bin(entry.group):
             self._kp.delete_entry(entry)
             mergemod.record_deletion(self._kp, mergemod.uuid_text(entry.uuid))
+        else:
+            self._to_bin(entry._element, entry.group)
         self.save()
 
     # --- groepen -----------------------------------------------------------
@@ -459,21 +467,118 @@ class Vault:
         self.save()
 
     def delete_group(self, uid: str) -> bool:
-        """Naar de prullenbak als de database die gebruikt, anders alleen als de groep leeg is.
-        Geeft False als de groep niet leeg is en er geen prullenbak is."""
+        """Groep met alles erin naar de prullenbak; staat hij al in de prullenbak, dan definitief weg."""
         group = self._find_group(uid)
-        if group.uuid == self._kp.root_group.uuid:
-            return False
         bin_group = self._bin()
-        if bin_group is not None and self._bin_enabled():
-            _move(self._kp, group._element, bin_group._element)
+        if group.uuid == self._kp.root_group.uuid or (bin_group is not None and group.uuid == bin_group.uuid):
+            return False
+        if self._in_bin(group.parentgroup):
+            self._purge_group(group)
         else:
-            if group.entries or group.subgroups:
-                return False
-            self._kp.delete_group(group)
-            mergemod.record_deletion(self._kp, mergemod.uuid_text(group.uuid))
+            self._to_bin(group._element, group.parentgroup)
         self.save()
         return True
+
+    # --- prullenbak --------------------------------------------------------
+
+    def trash(self) -> list[TrashItem]:
+        """Wat er direct in de prullenbak staat (groepen eerst)."""
+        bin_group = self._bin()
+        if bin_group is None:
+            return []
+        result = []
+        for g in sorted(bin_group.subgroups, key=lambda x: (x.name or "").lower()):
+            count = len(g.entries) + sum(len(sub.entries) for sub in _all_subgroups(g))
+            result.append(TrashItem(str(g.uuid), g.name or "", f"groep met {count} item" + ("" if count == 1 else "s"), True))
+        for e in sorted(bin_group.entries, key=lambda x: (x.title or "").lower()):
+            result.append(TrashItem(str(e.uuid), e.title or "", e.username or "", False))
+        return result
+
+    def restore(self, uid: str) -> None:
+        """Terugzetten naar de groep waar het vandaan kwam (of de hoofdgroep als die er niet meer is)."""
+        u = uuidlib.UUID(uid)
+        element = None
+        entry = self._kp.find_entries(uuid=u, first=True)
+        if entry is not None:
+            element = entry._element
+        else:
+            group = self._kp.find_groups(uuid=u, first=True)
+            if group is not None:
+                element = group._element
+        if element is None:
+            raise VaultError("Dit staat niet meer in de prullenbak (misschien al teruggezet op een ander apparaat).")
+        target = self._kp.root_group
+        previous = _previous_parent(element)
+        if previous:
+            found = self._kp.find_groups(uuid=uuidlib.UUID(previous), first=True)
+            if found is not None and not self._in_bin(found):
+                target = found
+        _set_custom_data(element, PREVIOUS_PARENT, None)
+        _move(self._kp, element, target._element)
+        self.save()
+
+    def purge(self, uid: str) -> None:
+        """Eén ding uit de prullenbak definitief verwijderen."""
+        u = uuidlib.UUID(uid)
+        entry = self._kp.find_entries(uuid=u, first=True)
+        if entry is not None:
+            self._kp.delete_entry(entry)
+            mergemod.record_deletion(self._kp, mergemod.uuid_text(entry.uuid))
+        else:
+            group = self._kp.find_groups(uuid=u, first=True)
+            if group is None:
+                return
+            self._purge_group(group)
+        self.save()
+
+    def empty_trash(self) -> None:
+        bin_group = self._bin()
+        if bin_group is None:
+            return
+        for entry in list(bin_group.entries):
+            self._kp.delete_entry(entry)
+            mergemod.record_deletion(self._kp, mergemod.uuid_text(entry.uuid))
+        for group in list(bin_group.subgroups):
+            self._purge_group(group)
+        self.save()
+
+    def _purge_group(self, group) -> None:
+        for sub in [group] + _all_subgroups(group):
+            for entry in sub.entries:
+                mergemod.record_deletion(self._kp, mergemod.uuid_text(entry.uuid))
+            mergemod.record_deletion(self._kp, mergemod.uuid_text(sub.uuid))
+        self._kp.delete_group(group)
+
+    def _in_bin(self, group) -> bool:
+        bin_group = self._bin()
+        cursor = group
+        while bin_group is not None and cursor is not None:
+            if cursor.uuid == bin_group.uuid:
+                return True
+            cursor = cursor.parentgroup
+        return False
+
+    def _ensure_bin(self):
+        """Prullenbak zoals KeePass die maakt: een groep in de hoofdgroep, in de metagegevens aangewezen."""
+        group = self._bin()
+        if group is None:
+            group = self._kp._create_or_get_recyclebin_group(group_name="Prullenbak", icon="43")
+            changed = self._kp.tree.getroot().find("Meta/RecycleBinChanged")
+            if changed is not None:
+                changed.text = self._kp._encode_time(datetime.now(timezone.utc))
+        meta = self._kp.tree.getroot().find("Meta")
+        enabled = meta.find("RecycleBinEnabled")
+        if enabled is None:
+            enabled = etree.SubElement(meta, "RecycleBinEnabled")
+        enabled.text = "True"
+        return group
+
+    def _to_bin(self, element, parent) -> None:
+        bin_group = self._ensure_bin()
+        if parent is not None:
+            _set_previous_parent(element, str(parent.uuid))
+            _set_custom_data(element, PREVIOUS_PARENT, str(parent.uuid))
+        _move(self._kp, element, bin_group._element)
 
     # --- opslaan en synchroniseren -----------------------------------------
 
@@ -548,6 +653,60 @@ def _in_group(entry, group) -> bool:
 
 
 _RESERVED = {"Title", "UserName", "Password", "URL", "Notes", "otp"}
+#: waar iets in de prullenbak vandaan kwam (naast PreviousParentGroup, dat alleen KDBX 4.1 bewaart); zelfde sleutel als Android
+PREVIOUS_PARENT = "NVictPass.PreviousParent"
+
+
+def _all_subgroups(group) -> list:
+    result = []
+    for sub in group.subgroups:
+        result.append(sub)
+        result.extend(_all_subgroups(sub))
+    return result
+
+
+def _set_custom_data(element, key: str, value: str | None) -> None:
+    """CustomData-item van een item of groep zetten (None = weghalen)."""
+    data = element.find("CustomData")
+    if data is not None:
+        for item in data.findall("Item"):
+            if item.findtext("Key") == key:
+                data.remove(item)
+    if value is None:
+        if data is not None and len(data) == 0:
+            element.remove(data)
+        return
+    if data is None:
+        data = etree.SubElement(element, "CustomData")
+    item = etree.SubElement(data, "Item")
+    etree.SubElement(item, "Key").text = key
+    etree.SubElement(item, "Value").text = value
+
+
+def _set_previous_parent(element, group_uuid: str) -> None:
+    import base64
+    el = element.find("PreviousParentGroup")
+    if el is None:
+        el = etree.SubElement(element, "PreviousParentGroup")
+    el.text = base64.b64encode(uuidlib.UUID(group_uuid).bytes).decode("ascii")
+
+
+def _previous_parent(element) -> str | None:
+    import base64
+    text = (element.findtext("PreviousParentGroup") or "").strip()
+    if text:
+        try:
+            value = uuidlib.UUID(bytes=base64.b64decode(text))
+            if value.int:
+                return str(value)
+        except (ValueError, TypeError):
+            pass
+    data = element.find("CustomData")
+    if data is not None:
+        for item in data.findall("Item"):
+            if item.findtext("Key") == PREVIOUS_PARENT:
+                return (item.findtext("Value") or "").strip() or None
+    return None
 
 
 def _field_key(fields: list[CustomField]) -> list[tuple]:

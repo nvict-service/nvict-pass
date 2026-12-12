@@ -36,6 +36,17 @@ object Merge {
     private fun Entry.modified(): Instant = times?.lastModificationTime ?: EPOCH
     private fun Group.modified(): Instant = times?.lastModificationTime ?: EPOCH
     private fun Entry.moved(): Instant = times?.locationChanged ?: EPOCH
+    private fun Group.moved(): Instant = times?.locationChanged ?: EPOCH
+
+    /** Is `candidate` dezelfde groep als `group` of een subgroep ervan? (dan zou verplaatsen een kring maken) */
+    private fun isDescendant(candidate: UUID, group: UUID, parents: Map<UUID, UUID?>): Boolean {
+        var cursor: UUID? = candidate
+        while (cursor != null) {
+            if (cursor == group) return true
+            cursor = parents[cursor]
+        }
+        return false
+    }
 
     private fun Group.allEntries(): Map<UUID, Pair<UUID, Entry>> {
         val out = LinkedHashMap<UUID, Pair<UUID, Entry>>()
@@ -116,8 +127,24 @@ object Merge {
                 if (remoteGroup.modified() > existing.modified()) {
                     groupData[uuid] = existing.copy(
                         name = remoteGroup.name, notes = remoteGroup.notes,
-                        icon = remoteGroup.icon, times = remoteGroup.times,
+                        icon = remoteGroup.icon, times = remoteGroup.times, customData = remoteGroup.customData,
                     )
+                }
+                // Groep verplaatst (bv. naar de prullenbak): de laatste verplaatsing wint
+                val newParent = mapParent(pair.first)
+                val oldParent = groupParent[uuid]
+                if (newParent != null && newParent != oldParent && groupData.containsKey(newParent) &&
+                    !isDescendant(newParent, uuid, groupParent)
+                ) {
+                    if (remoteGroup.moved() > existing.moved()) {
+                        oldParent?.let { childGroups[it]?.remove(uuid) }
+                        childGroups.getOrPut(newParent) { mutableListOf() }.add(uuid)
+                        groupParent[uuid] = newParent
+                        groupData[uuid] = groupData.getValue(uuid).copy(times = remoteGroup.times)
+                        updated++
+                    } else {
+                        localHasMore = true
+                    }
                 }
                 continue
             }
@@ -211,6 +238,13 @@ object Merge {
         var merged = local
             .modifyContent { copy(group = newRoot, deletedObjects = newDeleted) }
             .modifyBinaries { remote.binaries + it }
+        val remoteMeta = remote.content.meta
+        if (local.content.meta.recycleBinUuid == null && remoteMeta.recycleBinUuid != null) {
+            merged = merged.modifyMeta {
+                copy(recycleBinEnabled = remoteMeta.recycleBinEnabled, recycleBinUuid = remoteMeta.recycleBinUuid,
+                    recycleBinChanged = remoteMeta.recycleBinChanged)
+            }
+        }
         val remoteIcons = remote.content.meta.customIcons
         if (remoteIcons.keys.any { it !in local.content.meta.customIcons }) {
             merged = merged.modifyMeta { copy(customIcons = remoteIcons + customIcons) }

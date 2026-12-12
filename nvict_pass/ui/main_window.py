@@ -167,7 +167,7 @@ class MainWindow(QMainWindow):
 
     def _show_vault(self, select: str | None = None, group: str | None = None):
         self.vault_page.set_data(self.vault.name, self.current_path or "", self.settings.recent,
-                                 self.vault.groups(), self.vault.entries(), select, group)
+                                 self.vault.groups(), self.vault.entries(), select, group, len(self.vault.trash()))
         self.stack.setCurrentWidget(self.vault_page)
         self.setWindowTitle(f"NVict Pass — {self.vault.name}")
         self.vault_page.search.setFocus()
@@ -491,8 +491,8 @@ class MainWindow(QMainWindow):
         entry = self.vault.get(uid)
         answer = QMessageBox.question(
             self, T("Verwijderen", "Delete"),
-            T(f"'{entry.title}' verwijderen? Dit geldt ook op je andere apparaten.",
-              f"Delete '{entry.title}'? This also applies to your other devices."),
+            T(f"'{entry.title}' naar de prullenbak verplaatsen? Terugzetten kan via Menu › Prullenbak.",
+              f"Move '{entry.title}' to the recycle bin? You can restore it via Menu › Recycle bin."),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return
@@ -549,21 +549,39 @@ class MainWindow(QMainWindow):
         elif action == "delete" and group:
             answer = QMessageBox.question(
                 self, T("Groep verwijderen", "Delete group"),
-                T(f"Groep '{group.name}' verwijderen? Dit geldt ook op je andere apparaten.",
-                  f"Delete group '{group.name}'? This also applies to your other devices."))
+                T(f"Groep '{group.name}' met alles erin naar de prullenbak verplaatsen? Terugzetten kan via Menu › Prullenbak.",
+                  f"Move group '{group.name}' with everything in it to the recycle bin? You can restore it via Menu › Recycle bin."))
             if answer != QMessageBox.StandardButton.Yes:
                 return
 
-            def done(ok):
+            def done(_ok):
                 self._show_vault(group=group.parent)
-                if ok:
-                    self._saved_message()
-                else:
-                    QMessageBox.information(self, "NVict Pass", T(
-                        "Alleen een lege groep kan worden verwijderd. Verplaats of verwijder eerst wat erin staat.",
-                        "Only an empty group can be deleted. Move or delete its contents first."))
+                self._saved_message()
 
             self._run(self.vault.delete_group, uid, on_done=done, busy_text=T("Opslaan…", "Saving…"))
+
+    # ------------------------------------------------------------------ prullenbak
+
+    def _trash(self):
+        if not self.vault:
+            return
+        vault = self.vault
+
+        def action(fn, *args):
+            def run(refresh):
+                def done(_):
+                    self._show_vault(self.vault_page.selected_uuid())
+                    self._saved_message()
+                    refresh(vault.trash())
+                self._run(fn, *args, on_done=done, busy_text=T("Opslaan…", "Saving…"))
+            return run
+
+        dialogs.TrashDialog(
+            self, vault.trash(),
+            on_restore=lambda uid, refresh: action(vault.restore, uid)(refresh),
+            on_purge=lambda uid, refresh: action(vault.purge, uid)(refresh),
+            on_empty=lambda refresh: action(vault.empty_trash)(refresh),
+        ).exec()
 
     # ------------------------------------------------------------------ bijlagen
 
@@ -721,6 +739,8 @@ class MainWindow(QMainWindow):
             self._change_master()
         elif key == "hello":
             self._hello_settings()
+        elif key == "trash":
+            self._trash()
         elif key == "favorite":
             recent = self.settings.find_recent(self.current_path)
             favorite = not (recent and recent.favorite)

@@ -45,8 +45,12 @@ Android-app in één repo. Gestart 12-12-2026.
 ## Functies (wens Neil 12-12-2026, Android én Windows)
 
 - **Groepen/mappen** (ook geneste uit KeePass), extra velden (`CustomField`, geheim = beschermd), notities en
-  bijlagen (Windows: openen/opslaan/toevoegen/verwijderen; Android: openen/opslaan). Verwijderen gaat naar de
-  prullenbak als de database die gebruikt (zoals KeePass), anders echt; een groep zonder prullenbak alleen als hij leeg is.
+  bijlagen (Windows: openen/opslaan/toevoegen/verwijderen; Android: openen/opslaan).
+- **Prullenbak** (wens Neil 12-12-2026): verwijderen (item of groep met inhoud) gaat altijd naar de prullenbak zoals in
+  KeePass; die wordt zo nodig gemaakt ("Prullenbak", RecycleBinEnabled aan). Terugzetten naar de oude groep
+  (PreviousParentGroup, en omdat KDBX 4.0 dat niet bewaart ook CustomData `NVictPass.PreviousParent`), definitief
+  verwijderen, legen. Iets in de prullenbak nogmaals verwijderen = definitief. Samenvoegen volgt ook verplaatste
+  groepen en neemt de prullenbak van de andere kant over als deze er geen heeft.
 - Samenvoegen (beide kanten): verplaatsing naar een andere groep reist mee via `LocationChanged`.
 - **Meerdere databases**: favorieten (`favorite` in de recente lijst), wisselen via de databasenaam bovenaan.
 - **Hoofdwachtwoord nooit meer vragen**: `hello_days`/`biometricDays` = 0.

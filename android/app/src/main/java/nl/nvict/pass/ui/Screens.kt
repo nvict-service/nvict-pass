@@ -131,6 +131,7 @@ fun App(vm: MainViewModel, onCopy: (String, String) -> Int) {
                 is Screen.Edit -> EditScreen(vm, state, screen.uuid)
                 Screen.Settings -> SettingsScreen(vm, state)
                 Screen.ChangePassword -> ChangePasswordScreen(vm, state)
+                Screen.Trash -> TrashScreen(vm, state)
             }
             if (state.busy) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

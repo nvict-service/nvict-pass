@@ -12,7 +12,9 @@ NVict Pass voor Windows (map `nvict_pass/` in deze repo), KeePass, KeePassXC en 
 - Ontgrendelen met vingerafdruk (BiometricPrompt + sleutel in de Android Keystore); na 7 dagen (instelbaar, of
   **nooit**) weer het hoofdwachtwoord.
 - **Groepen**: de mappen van een KeePass-database (ook genest) met een broodkruimelpad; groepen maken, hernoemen,
-  verplaatsen en verwijderen (naar de prullenbak als de database die gebruikt, anders alleen lege groepen).
+  verplaatsen en verwijderen.
+- **Prullenbak** (Menu › Prullenbak): verwijderde items en groepen terugzetten naar hun oude groep, definitief
+  verwijderen of de prullenbak legen. Dezelfde prullenbak als in KeePass en op Windows.
 - **Duidelijke lijst**: kaarten met een gekleurd rondje met de eerste letter (zelfde kleur als op Windows), groepen
   als paarse mappen; zoeken gaat door alle groepen en toont de groep.
 - **Item**: gebruikersnaam, wachtwoord, website, **extra velden** (geheim = verborgen), notities en **bijlagen**

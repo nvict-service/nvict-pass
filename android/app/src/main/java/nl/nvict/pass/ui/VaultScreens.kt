@@ -155,6 +155,10 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
                             DropdownMenuItem(text = { Text(T("Andere database", "Other database")) },
                                 leadingIcon = { Icon(Icons.Default.SwapHoriz, null) },
                                 onClick = { menu = false; switching = true })
+                            DropdownMenuItem(
+                                text = { Text(T("Prullenbak", "Recycle bin") + if (state.trash.isNotEmpty()) " (${state.trash.size})" else "") },
+                                leadingIcon = { Icon(Icons.Default.Delete, null) },
+                                onClick = { menu = false; vm.showTrash() })
                             DropdownMenuItem(text = { Text(T("Wachtwoordgenerator", "Password generator")) },
                                 onClick = { menu = false; generator = true })
                             DropdownMenuItem(text = { Text(T("Nu synchroniseren", "Sync now")) },
@@ -239,8 +243,8 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
         AlertDialog(
             onDismissRequest = { confirmGroupDelete = null },
             title = { Text(T("Groep verwijderen?", "Delete group?")) },
-            text = { Text(T("'${group.name}' verwijderen? Dit geldt ook op je andere apparaten.",
-                "Delete '${group.name}'? This also applies to your other devices.")) },
+            text = { Text(T("'${group.name}' met alles erin naar de prullenbak verplaatsen? Terugzetten kan via Menu › Prullenbak.",
+                "Move '${group.name}' with everything in it to the recycle bin? You can restore it via Menu › Recycle bin.")) },
             confirmButton = { TextButton(onClick = { confirmGroupDelete = null; vm.deleteGroup(group.uuid) }) { Text(T("Verwijderen", "Delete")) } },
             dismissButton = { TextButton(onClick = { confirmGroupDelete = null }) { Text(T("Annuleren", "Cancel")) } },
         )
@@ -487,8 +491,8 @@ internal fun DetailScreen(vm: MainViewModel, state: UiState, uuid: UUID, onCopy:
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text(T("Verwijderen?", "Delete?")) },
-            text = { Text(T("'${item.title}' verwijderen? Dit geldt ook op je andere apparaten.",
-                "Delete '${item.title}'? This also applies to your other devices.")) },
+            text = { Text(T("'${item.title}' naar de prullenbak verplaatsen? Terugzetten kan via Menu › Prullenbak.",
+                "Move '${item.title}' to the recycle bin? You can restore it via Menu › Recycle bin.")) },
             confirmButton = { TextButton(onClick = { confirmDelete = false; vm.delete(uuid) }) { Text(T("Verwijderen", "Delete")) } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(T("Annuleren", "Cancel")) } },
         )
@@ -767,5 +771,96 @@ internal fun openUrl(context: android.content.Context, url: String) {
     try {
         context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     } catch (_: Exception) {
+    }
+}
+
+// ------------------------------------------------------------------ prullenbak
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun TrashScreen(vm: MainViewModel, state: UiState) {
+    var confirmEmpty by remember { mutableStateOf(false) }
+    var confirmPurge by remember { mutableStateOf<nl.nvict.pass.data.TrashItem?>(null) }
+    BackHandler { vm.showEntries() }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(T("Prullenbak", "Recycle bin")) },
+                navigationIcon = { IconButton(onClick = vm::showEntries) { Icon(Icons.AutoMirrored.Filled.ArrowBack, T("Terug", "Back")) } },
+                actions = {
+                    if (state.trash.isNotEmpty()) TextButton(onClick = { confirmEmpty = true }) { Text(T("Legen", "Empty")) }
+                },
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            Modifier.padding(padding).fillMaxSize(),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            item(key = "uitleg") {
+                Text(T("Verwijderde items en groepen staan hier tot je ze terugzet of de prullenbak leegt. " +
+                    "Zo werkt het ook in KeePass en op je andere apparaten.",
+                    "Deleted items and groups stay here until you restore them or empty the recycle bin. " +
+                        "It works the same in KeePass and on your other devices."),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp))
+            }
+            if (state.trash.isEmpty()) {
+                item(key = "leeg") {
+                    Text(T("De prullenbak is leeg.", "The recycle bin is empty."), modifier = Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            items(state.trash, key = { it.uuid }) { item ->
+                Card(
+                    Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = {
+                            if (item.isGroup) {
+                                Box(Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).background(NVictColors.Purple),
+                                    contentAlignment = Alignment.Center) { Icon(Icons.Default.Folder, null, tint = Color.White) }
+                            } else {
+                                Avatar(item.title)
+                            }
+                        },
+                        headlineContent = { Text(item.title.ifBlank { T("(zonder titel)", "(untitled)") }, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { if (item.subtitle.isNotEmpty()) Text(item.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        trailingContent = {
+                            Row {
+                                TextButton(onClick = { vm.restore(item.uuid) }, enabled = !state.busy) { Text(T("Terugzetten", "Restore")) }
+                                IconButton(onClick = { confirmPurge = item }) {
+                                    Icon(Icons.Default.Delete, T("Definitief verwijderen", "Delete permanently"))
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+    if (confirmEmpty) {
+        AlertDialog(
+            onDismissRequest = { confirmEmpty = false },
+            title = { Text(T("Prullenbak legen?", "Empty recycle bin?")) },
+            text = { Text(T("Alles in de prullenbak wordt definitief verwijderd, ook op je andere apparaten. Dit kan niet ongedaan worden gemaakt.",
+                "Everything in the recycle bin is permanently deleted, also on your other devices. This cannot be undone.")) },
+            confirmButton = { TextButton(onClick = { confirmEmpty = false; vm.emptyTrash() }) { Text(T("Legen", "Empty")) } },
+            dismissButton = { TextButton(onClick = { confirmEmpty = false }) { Text(T("Annuleren", "Cancel")) } },
+        )
+    }
+    confirmPurge?.let { item ->
+        AlertDialog(
+            onDismissRequest = { confirmPurge = null },
+            title = { Text(T("Definitief verwijderen?", "Delete permanently?")) },
+            text = { Text(T("'${item.title}' definitief verwijderen? Dit kan niet ongedaan worden gemaakt.",
+                "Permanently delete '${item.title}'? This cannot be undone.")) },
+            confirmButton = { TextButton(onClick = { confirmPurge = null; vm.purge(item.uuid) }) { Text(T("Verwijderen", "Delete")) } },
+            dismissButton = { TextButton(onClick = { confirmPurge = null }) { Text(T("Annuleren", "Cancel")) } },
+        )
     }
 }

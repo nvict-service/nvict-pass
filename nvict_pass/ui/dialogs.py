@@ -261,6 +261,85 @@ class EntryDialog(QDialog):
         }
 
 
+class TrashDialog(QDialog):
+    """De prullenbak: terugzetten, definitief verwijderen of legen. Acties gaan via de callbacks
+    (die slaan op en geven de nieuwe inhoud terug)."""
+
+    def __init__(self, parent, items, on_restore, on_purge, on_empty):
+        super().__init__(parent)
+        self.setWindowTitle(T("Prullenbak", "Recycle bin"))
+        self.setMinimumSize(520, 420)
+        self._restore, self._purge, self._empty = on_restore, on_purge, on_empty
+        layout = QVBoxLayout(self)
+        layout.addWidget(label(T(
+            "Verwijderde items en groepen staan hier tot je ze terugzet of de prullenbak leegt. "
+            "Zo werkt het ook in KeePass en op je andere apparaten.",
+            "Deleted items and groups stay here until you restore them or empty the recycle bin. "
+            "It works the same in KeePass and on your other devices."), "muted"))
+        self.list = QListWidget()
+        self.list.itemDoubleClicked.connect(lambda _i: self._do(self._restore))
+        layout.addWidget(self.list, 1)
+        row = QHBoxLayout()
+        self.b_restore = primary(QPushButton(T("Terugzetten", "Restore")))
+        self.b_restore.clicked.connect(lambda: self._do(self._restore))
+        self.b_purge = QPushButton(T("Definitief verwijderen", "Delete permanently"))
+        self.b_purge.clicked.connect(self._purge_selected)
+        self.b_empty = QPushButton(T("Prullenbak legen", "Empty recycle bin"))
+        self.b_empty.clicked.connect(self._empty_all)
+        row.addWidget(self.b_restore)
+        row.addWidget(self.b_purge)
+        row.addStretch(1)
+        row.addWidget(self.b_empty)
+        layout.addLayout(row)
+        close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        close.rejected.connect(self.reject)
+        layout.addWidget(close)
+        self.set_items(items)
+
+    def set_items(self, items):
+        self.list.clear()
+        for t in items:
+            icon = "📁" if t.is_group else "🔑"
+            text = f"{icon}  {t.title or T('(zonder titel)', '(untitled)')}" + (f"   —   {t.subtitle}" if t.subtitle else "")
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, t.uuid)
+            self.list.addItem(item)
+        if not items:
+            empty = QListWidgetItem(T("De prullenbak is leeg.", "The recycle bin is empty."))
+            empty.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.list.addItem(empty)
+        else:
+            self.list.setCurrentRow(0)
+        for b in (self.b_restore, self.b_purge, self.b_empty):
+            b.setEnabled(bool(items))
+
+    def _selected(self):
+        item = self.list.currentItem()
+        return item.data(Qt.ItemDataRole.UserRole) if item else None
+
+    def _do(self, action):
+        uid = self._selected()
+        if uid:
+            action(uid, self.set_items)
+
+    def _purge_selected(self):
+        item = self.list.currentItem()
+        if not item or not self._selected():
+            return
+        answer = QMessageBox.question(self, T("Definitief verwijderen", "Delete permanently"), T(
+            f"'{item.text().split('   —   ')[0][3:]}' definitief verwijderen? Dit kan niet ongedaan worden gemaakt.",
+            f"Permanently delete '{item.text().split('   —   ')[0][3:]}'? This cannot be undone."))
+        if answer == QMessageBox.StandardButton.Yes:
+            self._do(self._purge)
+
+    def _empty_all(self):
+        answer = QMessageBox.question(self, T("Prullenbak legen", "Empty recycle bin"), T(
+            "Alles in de prullenbak wordt definitief verwijderd, ook op je andere apparaten. Dit kan niet ongedaan worden gemaakt.",
+            "Everything in the recycle bin is permanently deleted, also on your other devices. This cannot be undone."))
+        if answer == QMessageBox.StandardButton.Yes:
+            self._empty(self.set_items)
+
+
 class GroupPickDialog(QDialog):
     """Een groep kiezen (bij verplaatsen)."""
 

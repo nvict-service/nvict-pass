@@ -208,14 +208,44 @@ def test_groups_fields_and_attachments(tmp_path):
     assert [a.name for a in final.attachments] == ["contract.pdf"]
 
 
-def test_delete_group_only_when_empty_without_recycle_bin(tmp_path):
+def test_recycle_bin_delete_restore_purge(tmp_path):
     pc, path = _new(tmp_path)
-    g = pc.add_group(None, "Leeg")
-    full = pc.add_group(None, "Vol")
-    pc.add("Iets", "", "", "", group=full)
-    assert pc.delete_group(g) is True
-    assert pc.delete_group(full) is False
-    assert [x.name for x in Vault.open(path, composite_key(PW)).groups()][1:] == ["Vol"]
+    werk = pc.add_group(None, "Werk")
+    bank = pc.add("Bank", "neil", "pw", "", group=werk)
+    sub = pc.add_group(werk, "Klanten")
+    pc.add("Klant A", "", "", "", group=sub)
+    pc.delete(bank)
+    assert [t.title for t in pc.trash()] == ["Bank"]
+    assert all(e.title != "Bank" for e in pc.entries())
+    pc.delete_group(sub)
+    assert [(t.title, t.is_group) for t in pc.trash()] == [("Klanten", True), ("Bank", False)]
+    # Andere apparaten (en KeePass) zien dezelfde prullenbak
+    plain = PyKeePass(str(path), password=PW)
+    assert plain.recyclebin_group is not None and plain.recyclebin_group.name == "Prullenbak"
+    again = Vault.open(path, composite_key(PW))
+    again.restore(bank)
+    assert again.get(bank).group_path == "Werk"
+    again.restore(sub)
+    assert "Werk / Klanten" in [g.path for g in again.groups()]
+    again.delete(bank)
+    again.delete(bank)  # al in de prullenbak: definitief
+    assert again.trash() == []
+    again.delete_group(sub)
+    again.empty_trash()
+    final = Vault.open(path, composite_key(PW))
+    assert final.trash() == [] and [g.path for g in final.groups()] == ["", "Werk"]
+
+
+def test_trash_travels_to_other_device(tmp_path):
+    pc, path = _new(tmp_path)
+    werk = pc.add_group(None, "Werk")
+    pc.add("Intranet", "", "", "", group=werk)
+    phone = Vault.open(path, composite_key(PW))
+    pc.delete_group(werk)
+    phone.add("Van telefoon", "", "", "")  # samenvoegen met de verwijdering op de pc
+    final = Vault.open(path, composite_key(PW))
+    assert [t.title for t in final.trash()] == ["Werk"]
+    assert [e.title for e in final.entries()] == ["Van telefoon"]
 
 
 def test_move_to_group_travels_to_other_device(tmp_path):

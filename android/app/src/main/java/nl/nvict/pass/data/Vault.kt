@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import app.keemobile.kotpass.constants.BasicField
+import app.keemobile.kotpass.constants.GroupOverride
+import app.keemobile.kotpass.constants.PredefinedIcon
 import app.keemobile.kotpass.cryptography.EncryptedValue
 import app.keemobile.kotpass.database.Credentials
 import app.keemobile.kotpass.database.KeePassDatabase
@@ -15,12 +17,14 @@ import app.keemobile.kotpass.database.modifiers.modifyContent
 import app.keemobile.kotpass.database.modifiers.modifyCredentials
 import app.keemobile.kotpass.database.modifiers.modifyEntry
 import app.keemobile.kotpass.database.modifiers.modifyGroup
+import app.keemobile.kotpass.database.modifiers.modifyMeta
 import app.keemobile.kotpass.database.modifiers.moveEntry
 import app.keemobile.kotpass.database.modifiers.moveGroup
 import app.keemobile.kotpass.database.modifiers.removeEntry
 import app.keemobile.kotpass.database.modifiers.withHistory
 import app.keemobile.kotpass.errors.CryptoError
 import app.keemobile.kotpass.errors.FormatError
+import app.keemobile.kotpass.models.CustomDataValue
 import app.keemobile.kotpass.models.DeletedObject
 import app.keemobile.kotpass.models.Entry
 import app.keemobile.kotpass.models.EntryFields
@@ -63,6 +67,14 @@ data class EntryItem(
     val groupUuid: UUID? = null,
     /** Pad van de groep zonder de hoofdgroep, bv. "Werk / Klanten"; leeg = hoofdgroep. */
     val groupPath: String = "",
+)
+
+/** Iets in de prullenbak: een item of een hele groep. */
+data class TrashItem(
+    val uuid: UUID,
+    val title: String,
+    val subtitle: String,
+    val isGroup: Boolean,
 )
 
 data class GroupItem(
@@ -200,10 +212,16 @@ class Vault private constructor(
         save()
     }
 
-    /** Naar de prullenbak als de database die gebruikt (zoals KeePass), anders echt verwijderen. */
+    /** Naar de prullenbak (zoals KeePass); staat het item al in de prullenbak, dan definitief weg. */
     fun delete(uuid: UUID) {
-        val bin = recycleBin
-        db = if (bin != null && db.content.meta.recycleBinEnabled) db.moveEntry(uuid, bin) else db.removeEntry(uuid)
+        val parent = entryParent(uuid) ?: return
+        if (isInBin(parent)) {
+            db = db.removeEntry(uuid)
+        } else {
+            val bin = ensureBin()
+            db = db.modifyEntry(uuid) { copy(customData = customData + (PREVIOUS_PARENT to CustomDataValue(parent.toString(), Instant.now()))) }
+            db = db.moveEntry(uuid, bin)
+        }
         save()
     }
 
@@ -247,24 +265,115 @@ class Vault private constructor(
         save()
     }
 
-    /**
-     * Groep weg: naar de prullenbak als de database die gebruikt, anders alleen als hij leeg is.
-     * @return false als de groep niet leeg is en er geen prullenbak is.
-     */
+    /** Groep met alles erin naar de prullenbak; staat hij al in de prullenbak, dan definitief weg. */
     fun deleteGroup(uuid: UUID): Boolean {
-        if (uuid == rootUuid) return false
-        val group = findGroup(uuid) ?: return true
-        val bin = recycleBin
-        if (bin != null && db.content.meta.recycleBinEnabled) {
-            db = db.moveGroup(uuid, bin)
+        if (uuid == rootUuid || uuid == recycleBin) return false
+        val parent = parentOf(uuid) ?: return false
+        if (isInBin(parent)) {
+            purgeGroup(uuid)
         } else {
-            if (group.entries.isNotEmpty() || group.groups.isNotEmpty()) return false
-            val parent = parentOf(uuid) ?: return false
-            db = db.modifyGroup(parent) { copy(groups = groups.filter { it.uuid != uuid }) }
-            db = db.modifyContent { copy(deletedObjects = deletedObjects + DeletedObject(uuid, Instant.now())) }
+            val bin = ensureBin()
+            db = db.modifyGroup(uuid) { copy(customData = customData + (PREVIOUS_PARENT to CustomDataValue(parent.toString(), Instant.now()))) }
+            db = db.moveGroup(uuid, bin)
         }
         save()
         return true
+    }
+
+    // ------------------------------------------------------------- prullenbak
+
+    /** Wat er direct in de prullenbak staat (groepen eerst). */
+    fun trash(): List<TrashItem> {
+        val bin = recycleBin?.let(::findGroup) ?: return emptyList()
+        val groups = bin.groups.sortedBy { it.name.lowercase(Locale.ROOT) }.map { g ->
+            var count = 0
+            fun countIn(x: Group) { count += x.entries.size; x.groups.forEach(::countIn) }
+            countIn(g)
+            TrashItem(g.uuid, g.name, if (count == 1) T("groep met 1 item", "group with 1 item") else T("groep met $count items", "group with $count items"), true)
+        }
+        val entries = bin.entries.sortedBy { (it.fields.title?.content ?: "").lowercase(Locale.ROOT) }.map { e ->
+            TrashItem(e.uuid, e.fields.title?.content ?: "", e.fields.userName?.content ?: "", false)
+        }
+        return groups + entries
+    }
+
+    /** Terugzetten naar de groep waar het vandaan kwam (of de hoofdgroep als die er niet meer is). */
+    fun restore(uuid: UUID) {
+        val bin = recycleBin ?: return
+        val entry = findEntry(uuid)
+        val group = if (entry == null) findGroup(uuid) else null
+        val previous = entry?.let { it.previousParentGroup ?: it.customData[PREVIOUS_PARENT]?.value?.let(::parseUuid) }
+            ?: group?.let { it.previousParentGroup ?: it.customData[PREVIOUS_PARENT]?.value?.let(::parseUuid) }
+        val target = previous?.takeIf { findGroup(it) != null && !isInBin(it) && it != bin } ?: rootUuid
+        if (entry != null) {
+            db = db.modifyEntry(uuid) { copy(customData = customData - PREVIOUS_PARENT) }
+            db = db.moveEntry(uuid, target)
+        } else if (group != null) {
+            db = db.modifyGroup(uuid) { copy(customData = customData - PREVIOUS_PARENT) }
+            db = db.moveGroup(uuid, target)
+        } else {
+            return
+        }
+        save()
+    }
+
+    /** Eén ding uit de prullenbak definitief verwijderen. */
+    fun purge(uuid: UUID) {
+        if (findEntry(uuid) != null) db = db.removeEntry(uuid) else if (findGroup(uuid) != null) purgeGroup(uuid) else return
+        save()
+    }
+
+    /** Alles in de prullenbak definitief verwijderen. */
+    fun emptyTrash() {
+        val bin = recycleBin?.let(::findGroup) ?: return
+        bin.entries.forEach { db = db.removeEntry(it.uuid) }
+        bin.groups.forEach { purgeGroup(it.uuid) }
+        save()
+    }
+
+    private fun purgeGroup(uuid: UUID) {
+        val group = findGroup(uuid) ?: return
+        val parent = parentOf(uuid) ?: return
+        val now = Instant.now()
+        val gone = mutableListOf<DeletedObject>()
+        fun collect(g: Group) {
+            gone += DeletedObject(g.uuid, now)
+            g.entries.forEach { gone += DeletedObject(it.uuid, now) }
+            g.groups.forEach(::collect)
+        }
+        collect(group)
+        db = db.modifyGroup(parent) { copy(groups = groups.filter { it.uuid != uuid }) }
+        db = db.modifyContent { copy(deletedObjects = deletedObjects + gone) }
+    }
+
+    /** Prullenbak zoals KeePass die maakt: een groep in de hoofdgroep, in de metagegevens aangewezen. */
+    private fun ensureBin(): UUID {
+        recycleBin?.let { bin ->
+            if (!db.content.meta.recycleBinEnabled) db = db.modifyMeta { copy(recycleBinEnabled = true) }
+            return bin
+        }
+        val bin = Group(
+            uuid = UUID.randomUUID(), name = T("Prullenbak", "Recycle Bin"), icon = PredefinedIcon.TrashBin,
+            enableAutoType = GroupOverride.Disabled, enableSearching = GroupOverride.Disabled,
+        )
+        db = db.modifyGroup(rootUuid) { copy(groups = groups + bin) }
+        db = db.modifyMeta { copy(recycleBinEnabled = true, recycleBinUuid = bin.uuid, recycleBinChanged = Instant.now()) }
+        return bin.uuid
+    }
+
+    private fun isInBin(group: UUID): Boolean {
+        val bin = db.content.meta.recycleBinUuid ?: return false
+        var cursor: UUID? = group
+        while (cursor != null) {
+            if (cursor == bin) return true
+            cursor = parentOf(cursor)
+        }
+        return false
+    }
+
+    private fun entryParent(uuid: UUID): UUID? {
+        fun find(g: Group): UUID? = if (g.entries.any { it.uuid == uuid }) g.uuid else g.groups.firstNotNullOfOrNull(::find)
+        return find(db.content.group)
     }
 
     // ------------------------------------------------------------- hoofdwachtwoord
@@ -355,6 +464,9 @@ class Vault private constructor(
 
     companion object {
         const val APP_FIELD = "AndroidApp"
+        /** Waar iets in de prullenbak vandaan kwam (naast PreviousParentGroup, dat alleen KDBX 4.1 bewaart). */
+        const val PREVIOUS_PARENT = "NVictPass.PreviousParent"
+        private fun parseUuid(text: String): UUID? = try { UUID.fromString(text) } catch (_: Exception) { null }
         private const val ARGON2_MEMORY = 67_108_864UL // 64 MiB
         private const val ARGON2_ITERATIONS = 5UL
         private const val ARGON2_PARALLELISM = 2U

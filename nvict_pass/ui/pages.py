@@ -460,6 +460,7 @@ class VaultPage(QWidget):
         self._root: str | None = None
         self._recent: list = []
         self._current_path = ""
+        self._trash_count = 0
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 8)
 
@@ -499,6 +500,7 @@ class VaultPage(QWidget):
             ("master", T("Hoofdwachtwoord wijzigen…", "Change master password…")),
             ("hello", T("Windows Hello voor deze database…", "Windows Hello for this database…")),
             ("favorite", T("Favoriet op het beginscherm aan/uit", "Favourite on the start screen on/off")),
+            ("trash", T("Prullenbak…", "Recycle bin…")),
             (None, None),
             ("browser", T("Browserkoppeling…", "Browser integration…")),
             ("settings", T("Instellingen…", "Settings…")),
@@ -568,6 +570,7 @@ class VaultPage(QWidget):
         self.table.selectionModel().selectionChanged.connect(self._selection_changed)
         mid.addWidget(self.table, 1)
         self.empty = label("", "muted")
+        self.empty.setTextFormat(Qt.TextFormat.RichText)
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         mid.addWidget(self.empty, 1)
         split.addWidget(middle)
@@ -605,7 +608,8 @@ class VaultPage(QWidget):
     # --- gegevens ----------------------------------------------------------
 
     def set_data(self, name: str, path: str, recent: list, groups: list[GroupData], entries: list[EntryData],
-                 keep: str | None = None, group: str | None = None) -> None:
+                 keep: str | None = None, group: str | None = None, trash_count: int = 0) -> None:
+        self._trash_count = trash_count
         self.db_button.setText(f"{name}  ▾")
         self._current_path = path
         self._recent = recent
@@ -640,6 +644,10 @@ class VaultPage(QWidget):
             item.setData(0, Qt.ItemDataRole.UserRole, g.uuid)
             item.setToolTip(0, g.path or g.name)
             items[g.uuid] = item
+        trash = QTreeWidgetItem([T("🗑  Prullenbak", "🗑  Recycle bin") + (f"   {self._trash_count}" if self._trash_count else "")])
+        trash.setData(0, Qt.ItemDataRole.UserRole, "__trash__")
+        trash.setToolTip(0, T("Verwijderde items terugzetten of definitief verwijderen", "Restore or permanently delete deleted items"))
+        self.tree.addTopLevelItem(trash)
         self.tree.expandAll()
         if self._current_group in items:
             self.tree.setCurrentItem(items[self._current_group])
@@ -715,6 +723,13 @@ class VaultPage(QWidget):
         item = self.tree.currentItem()
         if item is None:
             return
+        if item.data(0, Qt.ItemDataRole.UserRole) == "__trash__":
+            # Prullenbak opent een eigen venster; de selectie blijft op de groep
+            self.tree.blockSignals(True)
+            self._fill_tree()
+            self.tree.blockSignals(False)
+            self.menuAction.emit("trash")
+            return
         self._current_group = item.data(0, Qt.ItemDataRole.UserRole)
         if self.search.text():
             self.search.blockSignals(True)
@@ -727,6 +742,8 @@ class VaultPage(QWidget):
         if item is None:
             return
         uid = item.data(0, Qt.ItemDataRole.UserRole)
+        if uid == "__trash__":
+            return
         menu = QMenu(self)
         actions = {menu.addAction(T("Nieuwe subgroep…", "New subgroup…")): "new"}
         if uid != self._root:

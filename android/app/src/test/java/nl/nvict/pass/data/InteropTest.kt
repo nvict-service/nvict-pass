@@ -9,6 +9,7 @@ import app.keemobile.kotpass.database.encode
 import app.keemobile.kotpass.database.modifiers.modifyEntry
 import app.keemobile.kotpass.database.modifiers.modifyParentGroup
 import app.keemobile.kotpass.database.modifiers.moveEntry
+import app.keemobile.kotpass.database.modifiers.moveGroup
 import app.keemobile.kotpass.database.modifiers.removeEntry
 import app.keemobile.kotpass.errors.CryptoError
 import app.keemobile.kotpass.models.Entry
@@ -140,6 +141,21 @@ class InteropTest {
         val werk = merged.content.group.groups.first { it.uuid == folder.uuid }
         assertEquals(listOf("Bank"), werk.entries.map { it.fields.title?.content })
         assertTrue(merged.content.group.entries.none { it.uuid == bank })
+    }
+
+    @Test
+    fun groupMovedToRecycleBinTravelsToOtherDevice() {
+        var pc = open(resource("windows.kdbx"))
+        val werk = Group(uuid = UUID.randomUUID(), name = "Werk")
+        pc = pc.modifyParentGroup { copy(groups = groups + werk) }
+        val start = encode(pc)
+        val phone = open(start)
+        val bin = Group(uuid = UUID.randomUUID(), name = "Prullenbak")
+        pc = open(start).modifyParentGroup { copy(groups = groups + bin) }.moveGroup(werk.uuid, bin.uuid)
+        val merged = Merge.merge(phone, open(encode(pc))).database
+        val root = merged.content.group
+        assertTrue(root.groups.none { it.uuid == werk.uuid })
+        assertEquals(listOf(werk.uuid), root.groups.first { it.uuid == bin.uuid }.groups.map { it.uuid })
     }
 
     @Test

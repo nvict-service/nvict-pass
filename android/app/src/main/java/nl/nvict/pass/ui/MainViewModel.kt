@@ -27,6 +27,7 @@ import nl.nvict.pass.data.Session
 import nl.nvict.pass.data.Storage
 import nl.nvict.pass.data.StorageException
 import nl.nvict.pass.data.T
+import nl.nvict.pass.data.TrashItem
 import nl.nvict.pass.data.Vault
 import nl.nvict.pass.data.WrongKeyException
 import nl.nvict.pass.security.BiometricVault
@@ -43,6 +44,7 @@ sealed class Screen {
     data class Edit(val uuid: UUID?) : Screen()
     data object Settings : Screen()
     data object ChangePassword : Screen()
+    data object Trash : Screen()
 }
 
 data class UiState(
@@ -52,6 +54,7 @@ data class UiState(
     val vaultUri: String = "",
     val entries: List<EntryItem> = emptyList(),
     val groups: List<GroupItem> = emptyList(),
+    val trash: List<TrashItem> = emptyList(),
     /** Groep die nu open is in de lijst; null = hoofdgroep. */
     val currentGroup: UUID? = null,
     val busy: Boolean = false,
@@ -114,13 +117,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             open == null -> Unit
             screen is Screen.Unlock && screen.uri == open.uri.toString() -> showOpened(open)
             screen.needsVault() -> update {
-                copy(entries = open.entries(), groups = open.groups(), vaultName = open.name, vaultUri = open.uri.toString())
+                copy(entries = open.entries(), groups = open.groups(), trash = open.trash(), vaultName = open.name,
+                    vaultUri = open.uri.toString())
             }
         }
     }
 
     private fun Screen.needsVault() = this is Screen.Entries || this is Screen.Detail || this is Screen.Edit ||
-        this is Screen.Settings || this is Screen.ChangePassword
+        this is Screen.Settings || this is Screen.ChangePassword || this is Screen.Trash
 
     // ------------------------------------------------------------- navigatie
 
@@ -135,6 +139,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun showDetail(uuid: UUID) = update { copy(screen = Screen.Detail(uuid), error = "") }
 
     fun showEdit(uuid: UUID?) = update { copy(screen = Screen.Edit(uuid), error = "") }
+
+    fun showTrash() = update { copy(screen = Screen.Trash, trash = vault?.trash() ?: emptyList(), error = "") }
 
     fun showChangePassword() = update { copy(screen = Screen.ChangePassword, error = "", passwordChanged = false) }
 
@@ -321,7 +327,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun showOpened(opened: Vault) {
         update {
             copy(screen = Screen.Entries, vaultName = opened.name, vaultUri = opened.uri.toString(),
-                entries = opened.entries(), groups = opened.groups(), recent = prefs.recent(), error = "")
+                entries = opened.entries(), groups = opened.groups(), trash = opened.trash(), recent = prefs.recent(), error = "")
         }
     }
 
@@ -370,7 +376,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             v.delete(uuid)
             withContext(Dispatchers.Main) {
                 refreshLists(v)
-                update { copy(screen = Screen.Entries, message = T("Verwijderd.", "Deleted.")) }
+                update { copy(screen = Screen.Entries, message = T("Naar de prullenbak verplaatst.", "Moved to the recycle bin.")) }
             }
         }
     }
@@ -410,17 +416,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 refreshLists(v)
                 if (ok) {
                     if (_state.value.currentGroup == uuid) groupUp()
-                    update { copy(message = T("Groep verwijderd.", "Group deleted.")) }
-                } else {
-                    update { copy(message = T("Alleen een lege groep kan worden verwijderd. Verplaats of verwijder eerst wat erin staat.",
-                        "Only an empty group can be deleted. Move or delete its contents first.")) }
+                    update { copy(message = T("Groep naar de prullenbak verplaatst.", "Group moved to the recycle bin.")) }
                 }
             }
         }
     }
 
+    // ------------------------------------------------------------- prullenbak
+
+    fun restore(uuid: UUID) {
+        val v = vault ?: return
+        runBusy(T("Terugzetten…", "Restoring…")) {
+            v.restore(uuid)
+            withContext(Dispatchers.Main) { refreshLists(v); update { copy(message = T("Teruggezet.", "Restored.")) } }
+        }
+    }
+
+    fun purge(uuid: UUID) {
+        val v = vault ?: return
+        runBusy(T("Verwijderen…", "Deleting…")) {
+            v.purge(uuid)
+            withContext(Dispatchers.Main) { refreshLists(v); update { copy(message = T("Definitief verwijderd.", "Permanently deleted.")) } }
+        }
+    }
+
+    fun emptyTrash() {
+        val v = vault ?: return
+        runBusy(T("Prullenbak legen…", "Emptying recycle bin…")) {
+            v.emptyTrash()
+            withContext(Dispatchers.Main) { refreshLists(v); update { copy(message = T("De prullenbak is leeg.", "The recycle bin is empty.")) } }
+        }
+    }
+
     private fun refreshLists(v: Vault) {
-        update { copy(entries = v.entries(), groups = v.groups(), vaultName = v.name) }
+        update { copy(entries = v.entries(), groups = v.groups(), trash = v.trash(), vaultName = v.name) }
         seenVersion = Session.version.value + 1 // eigen wijziging: niet nog eens verwerken
         Session.changed()
     }

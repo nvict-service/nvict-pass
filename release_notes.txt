@@ -3,6 +3,7 @@ Wat is er nieuw in NVict Pass 1.0.0:
 - Eerste versie. Een versleutelde wachtwoordkluis in het KeePass-formaat (KDBX 4, AES-256 met Argon2id), ook te openen met KeePass en KeePassXC.
 - Groepen en mappen: uw bestaande KeePass-database met mappen opent zoals hij is. U maakt, hernoemt en verplaatst groepen, en zet items in een groep.
 - Extra velden en bijlagen uit KeePass zijn te zien en te kopiëren. Bijlagen opent u met één klik, slaat u op of voegt u toe.
+- Prullenbak: verwijderde items en groepen zet u terug of verwijdert u definitief, net als in KeePass.
 - Duidelijkere lijst: elk item heeft een gekleurd rondje met de eerste letter, en rechts staan alle gegevens van het gekozen item.
 - Meerdere databases: maak een database favoriet op het beginscherm en wissel met één klik naar een andere database.
 - Browserkoppeling: met de gratis extensie KeePassXC-Browser vult NVict Pass inlogvelden in Chrome, Edge, Brave en Firefox in en biedt aan nieuwe inloggegevens op te slaan.

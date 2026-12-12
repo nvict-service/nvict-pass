@@ -244,6 +244,20 @@ def merge_into(local: PyKeePass, remote: PyKeePass) -> MergeResult:
                 if l_times is not None and r_times is not None:
                     new_times = _import_element(r_times, remote, local)
                     l_group.replace(l_times, new_times)
+            # Groep verplaatst (bv. naar de prullenbak): de laatste verplaatsing wint
+            r_parent = _pick_group(_uuid(r_group.getparent()), local_groups, root_alias, local_root)
+            l_parent = l_group.getparent()
+            if r_parent is not l_parent and l_group is not local_root and not _is_inside(r_parent, l_group):
+                if _time(remote, r_group, "LocationChanged") > _time(local, l_group, "LocationChanged"):
+                    l_parent.remove(l_group)
+                    r_parent.append(l_group)
+                    loc = l_group.find("Times/LocationChanged")
+                    r_loc = r_group.find("Times/LocationChanged")
+                    if loc is not None and r_loc is not None:
+                        loc.text = local._encode_time(remote._decode_time(r_loc.text))
+                    result.updated += 1
+                else:
+                    result.local_has_more = True
             continue
         if uid in deleted and deleted[uid] >= r_time:
             continue
@@ -327,7 +341,36 @@ def merge_into(local: PyKeePass, remote: PyKeePass) -> MergeResult:
         result.local_has_more = True
 
     write_deleted_objects(local, deleted)
+    _adopt_recycle_bin(local, remote)
     return result
+
+
+def _is_inside(candidate, group) -> bool:
+    """Is `candidate` de groep zelf of een subgroep ervan? (dan zou verplaatsen een kring maken)"""
+    cursor = candidate
+    while cursor is not None:
+        if cursor is group:
+            return True
+        cursor = cursor.getparent()
+    return False
+
+
+def _adopt_recycle_bin(local: PyKeePass, remote: PyKeePass) -> None:
+    """Heeft alleen de andere versie een prullenbak, dan die ook hier als prullenbak aanwijzen."""
+    l_meta = local.tree.getroot().find("Meta")
+    r_meta = remote.tree.getroot().find("Meta")
+    if l_meta is None or r_meta is None:
+        return
+    empty = "AAAAAAAAAAAAAAAAAAAAAA=="
+    l_bin = (l_meta.findtext("RecycleBinUUID") or "").strip()
+    r_bin = (r_meta.findtext("RecycleBinUUID") or "").strip()
+    if (l_bin and l_bin != empty) or not r_bin or r_bin == empty:
+        return
+    for tag, value in (("RecycleBinUUID", r_bin), ("RecycleBinEnabled", r_meta.findtext("RecycleBinEnabled") or "True")):
+        el = l_meta.find(tag)
+        if el is None:
+            el = etree.SubElement(l_meta, tag)
+        el.text = value
 
 
 def uuid_text(value) -> str:
