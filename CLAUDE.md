@@ -12,15 +12,17 @@ Android-app in één repo. Gestart 12-12-2026.
 
 ## Repo
 
-- `nvict-service/nvict-pass`, branch `main`, GPL-3.0. Bedoeld als **publieke** repo (zoals `nvict-pdf-reader`, nodig
-  voor SignPath); daarom staat er **geen** keystore of wachtwoord in de repo, alleen in GitHub-secrets.
+- `nvict-service/nvict-pass`, branch `main`, GPL-3.0. Blijft voorlopig **privé** (besluit Neil 12-12-2026). Geen
+  SignPath of eigen certificaat: ondertekenen gebeurt alleen door de Microsoft Store (MSIX) en later Google Play
+  (Play App Signing). Toch staat er **geen** keystore of wachtwoord in de repo, alleen in GitHub-secrets, zodat de
+  repo later publiek kan zonder sleutel te lekken.
 - `nvict_pass/core` (database, samenvoegen, sleutelbestand, generator, Windows Hello via pywinrt + DPAPI, cloudmappen),
   `nvict_pass/ui` (PySide6), `tests/`, `android/` (Kotlin/Compose + kotpass), `msix/`, `legal/`, `web/`.
 
 ## Windows: bouwen en publiceren (zoals de andere NVict-programma's)
 
 - Release lokaal op Neils pc via `_nvict_build` (repo `nvict-build`, app-id `NVictPass`, map `NVict-Pass`):
-  `python build.py` = exe (PyInstaller, `NVict_Pass.spec`), ondertekenen, installer (`NVict_Pass.iss`,
+  `python build.py --no-sign` = exe (PyInstaller, `NVict_Pass.spec`), installer (niet ondertekend, `setup_signed: false`) (`NVict_Pass.iss`,
   disclaimer accepteren via `LicenseFile=legal\disclaimer.txt`), controle, MSIX, `nvict_pass_version.json`
   (met sha256) en kopie naar de websitemap `nvict-web\software\NVict_Pass\` (+ `updates\`), inclusief
   `web/privacy.html` en `web/disclaimer.html`. Neil zet die map zelf online; **niet** via FTP.
@@ -52,5 +54,5 @@ Android-app in één repo. Gestart 12-12-2026.
 
 - Windows-programma: tests en testbuild in GitHub Actions slagen; nog niet via `_nvict_build` op Neils pc gebouwd.
 - Android: testversie 1.0.2 crashte bij Database openen; opgelost (fragment). Niet op een toestel getest.
-- Nog te doen door Neil: repo publiek zetten, keystore-secrets zetten, naam reserveren in Partner Center,
+- Nog te doen door Neil: keystore-secrets zetten, naam reserveren in Partner Center,
   Play Console-app aanmaken, schermafbeeldingen, productpagina op nvict.nl.

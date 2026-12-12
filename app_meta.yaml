@@ -25,7 +25,8 @@ ftp_updates_subdir: /updates
 download_url: "https://www.nvict.nl/software/NVict_Pass/NVict_Pass_Setup.exe"
 update_check_url: "https://www.nvict.nl/software/updates/nvict_pass_version.json"
 
-setup_signed: true
+# Geen eigen certificaat: de installer voor nvict.nl is niet ondertekend; de Store ondertekent de MSIX.
+setup_signed: false
 
 # Microsoft Store (MSIX) - stap 'msix' bouwt Output/NVictPass.msix. Zie msix/STORE_INDIENEN.md.
 # msix_identity_name is nog een GOK: na het reserveren van de naam controleren in Partner Center

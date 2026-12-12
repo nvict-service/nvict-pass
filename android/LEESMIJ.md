@@ -40,7 +40,7 @@ De tag begint met `android-` omdat de Windows-versie in dezelfde repo releases `
 
 Bewaar `nvict-pass.jks` en het wachtwoord veilig (NAS en wachtwoordkluis). Dit is ook de **upload-key** voor Google
 Play: zonder deze keystore kun je geen nieuwe versies uploaden en geen updates over de geïnstalleerde app heen zetten.
-De keystore staat **niet** in de repo (die is publiek).
+De keystore staat **niet** in de repo, zodat die later publiek kan.
 
 ## Google Play: eenmalige stappen
 Het ontwikkelaarsaccount (organisatie NVict Service) en het serviceaccount zijn dezelfde als voor NVict Reader; die
