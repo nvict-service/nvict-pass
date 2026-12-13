@@ -84,6 +84,9 @@ Root: HKA; Subkey: "Software\Classes\NVictPass.kdbx\shell\open\command"; ValueTy
 Root: HKA; Subkey: "Software\Classes\.kdbx\OpenWithProgids"; ValueType: string; ValueName: "NVictPass.kdbx"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\{#MyAppExeName}"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey
 
+; Automatisch starten (Instellingen in het programma): bij verwijderen de regel weghalen
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "NVict Pass"; Flags: dontcreatekey uninsdeletevalue
+
 [UninstallRun]
 ; Browserkoppeling afmelden (laat een registratie van KeePassXC staan)
 Filename: "{app}\NVict_Pass_Browser.exe"; Parameters: "--unregister"; Flags: runhidden waituntilterminated; RunOnceId: "NVictPassBrowser"

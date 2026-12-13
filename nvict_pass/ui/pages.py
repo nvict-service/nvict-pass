@@ -473,25 +473,63 @@ class VaultPage(QWidget):
         self._trash_count = 0
         self._used: dict = {}
         self._sort = "name"
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 8)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
+        # Lint: alles uit het menu direct zichtbaar, helemaal bovenaan
+        ribbon = QWidget()
+        ribbon.setObjectName("ribbon")
+        ribbon.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        rib = QHBoxLayout(ribbon)
+        rib.setContentsMargins(12, 4, 12, 4)
+        rib.setSpacing(2)
+        self._ribbon_buttons: list[tuple[QToolButton, str]] = []
+        for key, icon, text, tip in (
+            ("share", "devices", T("Apparaten", "Devices"), T("Op meerdere apparaten gebruiken…", "Use on multiple devices…")),
+            ("sheet", "print", T("Noodblad", "Emergency sheet"), T("Noodblad afdrukken…", "Print emergency sheet…")),
+            ("master", "key", T("Hoofdwachtwoord", "Master password"), T("Hoofdwachtwoord wijzigen…", "Change master password…")),
+            ("hello", "fingerprint", "Windows Hello", T("Windows Hello voor deze database…", "Windows Hello for this database…")),
+            ("favorite", "star", T("Favoriet", "Favourite"), T("Favoriet op het beginscherm aan/uit", "Favourite on the start screen on/off")),
+            ("trash", "delete", T("Prullenbak", "Recycle bin"), T("Prullenbak…", "Recycle bin…")),
+            (None, None, None, None),
+            ("health", "health_and_safety", T("Controle", "Check"), T("Wachtwoordcontrole…", "Password check…")),
+            ("import", "file_download", T("Importeren", "Import"),
+             T("Importeren uit CSV (Chrome, Edge, Firefox, Bitwarden…)…", "Import from CSV (Chrome, Edge, Firefox, Bitwarden…)…")),
+            ("export", "file_upload", T("Exporteren", "Export"), T("Exporteren naar CSV…", "Export to CSV…")),
+            (None, None, None, None),
+            ("browser", "extension", T("Browser", "Browser"), T("Browserkoppeling…", "Browser integration…")),
+            ("settings", "settings", T("Instellingen", "Settings"), T("Instellingen…", "Settings…")),
+            ("updates", "system_update", T("Updates", "Updates"), T("Controleren op updates", "Check for updates")),
+            ("about", "info", T("Over", "About"), T("Over NVict Pass", "About NVict Pass")),
+        ):
+            if key is None:
+                line = QFrame()
+                line.setFrameShape(QFrame.Shape.VLine)
+                line.setObjectName("ribbonline")
+                rib.addWidget(line)
+                continue
+            button = QToolButton()
+            button.setProperty("ribbon", True)
+            button.setText(text)
+            button.setToolTip(tip)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            button.setIconSize(QSize(22, 22))
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda _=False, k=key: self.menuAction.emit(k))
+            rib.addWidget(button)
+            self._ribbon_buttons.append((button, icon))
+        rib.addStretch(1)
+        outer.addWidget(ribbon)
+        self.refresh_icons()
+
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(16, 10, 16, 8)
+        outer.addWidget(body, 1)
+
+        # Daaronder, links: de knoppen die je het meest gebruikt
         top = QHBoxLayout()
-        top.addWidget(_logo(28))
-        self.db_button = QToolButton()
-        self.db_button.setObjectName("dbbutton")
-        self.db_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.db_button.setToolTip(T("Andere database kiezen", "Choose another database"))
-        self.db_menu = QMenu(self.db_button)
-        self.db_menu.aboutToShow.connect(self._fill_db_menu)
-        self.db_button.setMenu(self.db_menu)
-        top.addWidget(self.db_button)
-        top.addSpacing(8)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText(T("Zoeken in alle groepen… (Ctrl+F)", "Search all groups… (Ctrl+F)"))
-        self.search.setClearButtonEnabled(True)
-        self.search.textChanged.connect(lambda _t: self._fill_entries())
-        top.addWidget(self.search, 1)
         add = primary(QPushButton(T("＋ Nieuw", "＋ New")))
         add.setToolTip("Ctrl+N")
         add.clicked.connect(self.addRequested)
@@ -502,41 +540,26 @@ class VaultPage(QWidget):
         gen = QPushButton(T("Generator", "Generator"))
         gen.clicked.connect(self.generatorRequested)
         top.addWidget(gen)
-        menu_button = QToolButton()
-        menu_button.setText(T("Menu ▾", "Menu ▾"))
-        menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        menu = QMenu(menu_button)
-        icons = {"share": "devices", "sheet": "print", "master": "key", "hello": "fingerprint", "favorite": "star",
-                 "trash": "delete", "health": "health_and_safety", "import": "file_download", "export": "file_upload",
-                 "browser": "extension", "settings": "settings", "updates": "system_update", "about": "info"}
-        for key, text in (
-            ("share", T("Op meerdere apparaten gebruiken…", "Use on multiple devices…")),
-            ("sheet", T("Noodblad afdrukken…", "Print emergency sheet…")),
-            ("master", T("Hoofdwachtwoord wijzigen…", "Change master password…")),
-            ("hello", T("Windows Hello voor deze database…", "Windows Hello for this database…")),
-            ("favorite", T("Favoriet op het beginscherm aan/uit", "Favourite on the start screen on/off")),
-            ("trash", T("Prullenbak…", "Recycle bin…")),
-            (None, None),
-            ("health", T("Wachtwoordcontrole…", "Password check…")),
-            ("import", T("Importeren uit CSV (Chrome, Edge, Firefox, Bitwarden…)…", "Import from CSV (Chrome, Edge, Firefox, Bitwarden…)…")),
-            ("export", T("Exporteren naar CSV…", "Export to CSV…")),
-            (None, None),
-            ("browser", T("Browserkoppeling…", "Browser integration…")),
-            ("settings", T("Instellingen…", "Settings…")),
-            ("updates", T("Controleren op updates", "Check for updates")),
-            ("about", T("Over NVict Pass", "About NVict Pass")),
-        ):
-            if key is None:
-                menu.addSeparator()
-                continue
-            action = menu.addAction(look.menu_icon(icons[key]), text)
-            action.triggered.connect(lambda _=False, k=key: self.menuAction.emit(k))
-        menu_button.setMenu(menu)
-        top.addWidget(menu_button)
         lock = QPushButton(T("🔒 Vergrendelen", "🔒 Lock"))
         lock.setToolTip("Ctrl+L")
         lock.clicked.connect(self.lockRequested)
         top.addWidget(lock)
+        top.addSpacing(12)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText(T("Zoeken in alle groepen… (Ctrl+F)", "Search all groups… (Ctrl+F)"))
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(lambda _t: self._fill_entries())
+        top.addWidget(self.search, 1)
+        top.addSpacing(8)
+        top.addWidget(_logo(24))
+        self.db_button = QToolButton()
+        self.db_button.setObjectName("dbbutton")
+        self.db_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.db_button.setToolTip(T("Andere database kiezen", "Choose another database"))
+        self.db_menu = QMenu(self.db_button)
+        self.db_menu.aboutToShow.connect(self._fill_db_menu)
+        self.db_button.setMenu(self.db_menu)
+        top.addWidget(self.db_button)
         layout.addLayout(top)
 
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -608,7 +631,9 @@ class VaultPage(QWidget):
         self.empty.setTextFormat(Qt.TextFormat.RichText)
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         mid.addWidget(self.empty, 1)
-        split.addWidget(middle)
+        self.content = QSplitter(Qt.Orientation.Horizontal)
+        self.content.setChildrenCollapsible(False)
+        self.content.addWidget(middle)
 
         self.detail = DetailPanel()
         self.detail.setMinimumWidth(280)
@@ -620,12 +645,14 @@ class VaultPage(QWidget):
         self.detail.favoriteRequested.connect(self.favoriteRequested)
         self.detail.historyRequested.connect(self.historyRequested)
         self.detail.passkeyRemoveRequested.connect(self.passkeyRemoveRequested)
-        split.addWidget(self.detail)
+        self.content.addWidget(self.detail)
+        split.addWidget(self.content)
         split.setStretchFactor(0, 2)
-        split.setStretchFactor(1, 5)
-        split.setStretchFactor(2, 4)
-        split.setSizes([200, 520, 380])
+        split.setStretchFactor(1, 9)
+        split.setSizes([200, 900])
         layout.addWidget(split, 1)
+        self._detail_position = ""
+        self.set_detail_position("right")
 
         for keys, handler in (
             (QKeySequence.StandardKey.Find, lambda: (self.search.setFocus(), self.search.selectAll())),
@@ -642,6 +669,32 @@ class VaultPage(QWidget):
         enter = QShortcut(QKeySequence("Return"), self.table)
         enter.activated.connect(lambda: self._emit_selected(self.editRequested))
         self.search.returnPressed.connect(self._focus_first)
+
+    # --- indeling ----------------------------------------------------------
+
+    def refresh_icons(self) -> None:
+        """Pictogrammen van het lint opnieuw tekenen in de tekstkleur van het (nieuwe) thema."""
+        for button, icon in self._ribbon_buttons:
+            button.setIcon(look.menu_icon(icon, 22))
+
+    def set_detail_position(self, position: str) -> None:
+        """Waar de gegevens van het gekozen item staan: right, bottom of hidden."""
+        if position not in ("right", "bottom", "hidden"):
+            position = "right"
+        if position == self._detail_position:
+            return
+        self._detail_position = position
+        self.detail.setVisible(position != "hidden")
+        if position == "bottom":
+            self.content.setOrientation(Qt.Orientation.Vertical)
+            self.detail.setMinimumWidth(0)
+            self.detail.setMinimumHeight(180)
+            self.content.setSizes([520, 300])
+        elif position == "right":
+            self.content.setOrientation(Qt.Orientation.Horizontal)
+            self.detail.setMinimumHeight(0)
+            self.detail.setMinimumWidth(280)
+            self.content.setSizes([520, 380])
 
     # --- gegevens ----------------------------------------------------------
 

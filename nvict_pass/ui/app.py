@@ -49,5 +49,8 @@ def main() -> int:
 
     initial = next((a for a in sys.argv[1:] if a.lower().endswith(".kdbx")), None)
     window = MainWindow(settings, initial)
-    window.show()
+    if "--autostart" in sys.argv[1:]:
+        window.showMinimized()   # gestart door Windows bij het aanmelden: niet in de weg staan
+    else:
+        window.show()
     return app.exec()

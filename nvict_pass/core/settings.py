@@ -30,6 +30,7 @@ class Settings:
     icon_style: str = "letter"   # letter (gekleurd rondje) / keepass (eenvoudig pictogram, kiezen bij Bewerken)
     sort: str = "name"           # name / modified / used / created
     favorites_top: bool = True   # vastgezette items bovenaan
+    detail_position: str = "right"  # gegevens van het gekozen item: right / bottom / hidden
     readable_passwords: bool = True  # cijfers en tekens gekleurd, vaste letterbreedte
     #: laatst gebruikt (gekopieerd, geopend) per item-UUID, alleen op deze pc: {uuid: unix-tijd}
     used_at: dict = field(default_factory=dict)

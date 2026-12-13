@@ -82,6 +82,7 @@ class MainWindow(QMainWindow):
         self.start_page = StartPage()
         self.unlock_page = UnlockPage()
         self.vault_page = VaultPage()
+        self.vault_page.set_detail_position(settings.detail_position)
         for page in (self.start_page, self.unlock_page, self.vault_page):
             self.stack.addWidget(page)
         self.setCentralWidget(self.stack)
@@ -849,6 +850,8 @@ class MainWindow(QMainWindow):
                 winutil.set_capture_hidden(window, not self.settings.allow_screenshots)
         theme.apply(QApplication.instance(), self.settings.theme, self.settings.accent, self.settings.text_size)
         look.set_look(self.settings, self._custom_icon)
+        self.vault_page.refresh_icons()
+        self.vault_page.set_detail_position(self.settings.detail_position)
         if self.vault:
             self.vault.auto_backup_dir = Path(self.settings.auto_backup_dir) if self.settings.auto_backup_dir else None
             self._show_vault(self.vault_page.selected_uuid(), self.vault_page.current_group())

@@ -2,6 +2,7 @@
 """NVict-huisstijl: dezelfde kleuren als NVict Reader (accent #10a2dd)."""
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
@@ -122,7 +123,40 @@ def apply(app: QApplication, mode: str, accent: str = "blue", text_size: str = "
     app.setStyleSheet(stylesheet(c, _scale))
 
 
+def _arrow_files(c: dict) -> dict:
+    """Pijltjes voor keuzelijsten en getalvelden als kleine afbeeldingen in de tekstkleur van het thema.
+    (Met een eigen rand tekent Qt ze niet meer zelf, daarom waren ze bijna onzichtbaar.)"""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QPainter, QPen, QPixmap, QPolygonF
+
+    from ..core.paths import local_dir
+    out = {"up": "", "down": ""}
+    try:
+        folder = local_dir() / "Thema"
+        folder.mkdir(parents=True, exist_ok=True)
+        color = QColor(c["TEXT"])
+        for name, points in (("up", ((5, 15), (12, 8), (19, 15))), ("down", ((5, 9), (12, 16), (19, 9)))):
+            path = folder / f"{name}_{color.name()[1:]}.png"
+            if not path.exists():
+                pix = QPixmap(24, 24)
+                pix.fill(Qt.GlobalColor.transparent)
+                painter = QPainter(pix)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                pen = QPen(color, 3)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                painter.setPen(pen)
+                painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in points]))
+                painter.end()
+                pix.save(str(path), "PNG")
+            out[name] = path.as_posix()
+    except Exception:
+        pass  # zonder afbeeldingen blijven de standaardpijltjes van Qt staan
+    return out
+
+
 def stylesheet(c: dict, k: float = 1.0) -> str:
+    arrows = _arrow_files(c)
     def pt(size: float) -> str:
         return f"{size * k:.1f}pt"
 
@@ -166,6 +200,32 @@ def stylesheet(c: dict, k: float = 1.0) -> str:
     QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QComboBox:focus {{
         border: 1px solid {c["ACCENT"]};
     }}
+    QSpinBox {{ padding-right: 26px; }}
+    QSpinBox::up-button, QSpinBox::down-button {{
+        subcontrol-origin: border;
+        width: 24px;
+        background-color: {c["HOVER"]};
+        border-left: 1px solid {c["BORDER"]};
+    }}
+    QSpinBox::up-button {{ subcontrol-position: top right; border-top-right-radius: 5px; border-bottom: 1px solid {c["BORDER"]}; }}
+    QSpinBox::down-button {{ subcontrol-position: bottom right; border-bottom-right-radius: 5px; }}
+    QSpinBox::up-button:hover, QSpinBox::down-button:hover {{ background-color: {c["ACCENT"]}; }}
+    QSpinBox::up-arrow {{ image: url("{arrows["up"]}"); width: 12px; height: 12px; }}
+    QSpinBox::down-arrow {{ image: url("{arrows["down"]}"); width: 12px; height: 12px; }}
+    QComboBox {{ padding-right: 28px; }}
+    QComboBox::drop-down {{
+        subcontrol-origin: border;
+        subcontrol-position: center right;
+        width: 26px;
+        border-left: 1px solid {c["BORDER"]};
+        border-top-right-radius: 5px;
+        border-bottom-right-radius: 5px;
+        background-color: {c["HOVER"]};
+    }}
+    QComboBox::down-arrow {{ image: url("{arrows["down"]}"); width: 12px; height: 12px; }}
+    QToolButton[ribbon="true"] {{ padding: 4px 8px; font-size: {pt(9)}; }}
+    QFrame#ribbonline {{ color: {c["BORDER"]}; margin: 6px 6px; }}
+    QWidget#ribbon {{ background-color: {c["CARD"]}; border-bottom: 1px solid {c["BORDER"]}; }}
     QLineEdit[mono="true"], QPlainTextEdit[mono="true"] {{
         font-family: "Cascadia Mono", "Consolas", monospace;
         font-size: {pt(11)};

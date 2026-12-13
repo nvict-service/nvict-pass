@@ -56,9 +56,8 @@ def readable() -> bool:
 
 
 def password_shown(on: bool) -> None:
-    """Een wachtwoord wordt getoond of weer verborgen: zo nodig het scherm aan houden."""
-    from . import winutil
-    winutil.keep_display_on(on and bool(_state.get("keep_screen_on", True)))
+    """Een wachtwoord wordt getoond of weer verborgen. Op Windows gebeurt daar niets mee: het scherm aan houden
+    is alleen iets voor de telefoon (keuze Neil 13-12-2026)."""
 
 
 def readable_html(password: str) -> str:

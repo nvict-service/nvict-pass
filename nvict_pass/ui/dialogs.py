@@ -976,6 +976,10 @@ class SettingsDialog(QDialog):
                               ("website", T("Alleen website", "Website only")),
                               ("none", T("Alleen de titel", "Title only"))), settings.list_details)
         looks.addRow(T("Kolommen", "Columns"), self.details)
+        self.detail_position = combo((("right", T("Rechts van de lijst", "Right of the list")),
+                                      ("bottom", T("Onder de lijst", "Below the list")),
+                                      ("hidden", T("Niet tonen", "Do not show"))), settings.detail_position)
+        looks.addRow(T("Gegevens van het item", "Item details"), self.detail_position)
         self.icon_style = combo((("letter", T("Gekleurd rondje met letter", "Coloured circle with letter")),
                                  ("keepass", T("Pictogram", "Icon"))), settings.icon_style)
         looks.addRow(T("Pictogrammen", "Icons"), _with_info(self.icon_style, T(
@@ -1006,31 +1010,37 @@ class SettingsDialog(QDialog):
         layout.addWidget(label(T("Beveiliging", "Security"), "section"))
         form = QFormLayout()
 
-        self.autolock = QSpinBox()
-        self.autolock.setRange(0, 240)
-        self.autolock.setSuffix(T(" min", " min"))
-        self.autolock.setSpecialValueText(T("Nooit", "Never"))
-        self.autolock.setValue(settings.autolock_minutes)
+        def choice(options, current, unit):
+            """Keuzelijst met vaste waarden; een eerder ingestelde afwijkende waarde blijft kiesbaar."""
+            box = QComboBox()
+            values = dict(options)
+            if current not in values:
+                values[current] = f"{current} {unit}"
+            for value in sorted(values, key=lambda v: (v == 0, v)):
+                box.addItem(values[value], value)
+            box.setCurrentIndex(max(0, box.findData(current)))
+            return box
+
+        self.autolock = choice(((1, T("1 minuut", "1 minute")), (2, T("2 minuten", "2 minutes")), (5, T("5 minuten", "5 minutes")),
+                                (10, T("10 minuten", "10 minutes")), (15, T("15 minuten", "15 minutes")),
+                                (30, T("30 minuten", "30 minutes")), (60, T("1 uur", "1 hour")), (0, T("Nooit", "Never"))),
+                               settings.autolock_minutes, T("minuten", "minutes"))
         form.addRow(T("Vergrendelen na", "Lock after"), self.autolock)
 
-        self.clipboard = QSpinBox()
-        self.clipboard.setRange(0, 600)
-        self.clipboard.setSuffix(" s")
-        self.clipboard.setSpecialValueText(T("Niet wissen", "Do not clear"))
-        self.clipboard.setValue(settings.clipboard_seconds)
+        self.clipboard = choice(((10, T("10 seconden", "10 seconds")), (20, T("20 seconden", "20 seconds")),
+                                 (30, T("30 seconden", "30 seconds")), (60, T("1 minuut", "1 minute")),
+                                 (120, T("2 minuten", "2 minutes")), (0, T("Niet wissen", "Do not clear"))),
+                                settings.clipboard_seconds, T("seconden", "seconds"))
         form.addRow(T("Klembord wissen na", "Clear clipboard after"), self.clipboard)
 
         self.allow_screenshots = QCheckBox(T("Schermafbeeldingen en schermopnames toestaan",
                                              "Allow screenshots and screen recording"))
         self.allow_screenshots.setChecked(settings.allow_screenshots)
-        self.keep_screen_on = QCheckBox(T("Scherm aan houden bij een getoond wachtwoord", "Keep the screen on while a password is shown"))
-        self.keep_screen_on.setChecked(settings.keep_screen_on)
 
-        self.hello_days = QSpinBox()
-        self.hello_days.setRange(0, 30)
-        self.hello_days.setSuffix(T(" dagen", " days"))
-        self.hello_days.setSpecialValueText(T("Nooit (alleen Windows Hello)", "Never (Windows Hello only)"))
-        self.hello_days.setValue(settings.hello_days)
+        self.hello_days = choice(((1, T("1 dag", "1 day")), (3, T("3 dagen", "3 days")), (7, T("7 dagen", "7 days")),
+                                  (14, T("14 dagen", "14 days")), (30, T("30 dagen", "30 days")),
+                                  (0, T("Nooit (alleen Windows Hello)", "Never (Windows Hello only)"))),
+                                 settings.hello_days, T("dagen", "days"))
         self.hello_days.setEnabled(hello_available)
         form.addRow(T("Hoofdwachtwoord vragen na", "Ask master password after"), _with_info(self.hello_days, T(
             "Op 'Nooit' vraagt NVict Pass het hoofdwachtwoord niet meer zolang Windows Hello werkt. "
@@ -1046,9 +1056,19 @@ class SettingsDialog(QDialog):
             "(bijvoorbeeld bij hulp op afstand).",
             "Off: the NVict Pass windows stay blank in screenshots, recordings and when sharing your screen "
             "(for example during remote support).")))
-        form.addRow("", _with_info(self.keep_screen_on, T(
-            "Handig om een wachtwoord over te typen op een ander apparaat.",
-            "Handy for typing a password on another device.")))
+        from ..core import autostart
+        from . import updates as updatesmod
+        self.autostart = QCheckBox(T("Starten met Windows", "Start with Windows"))
+        self.autostart.setChecked(autostart.is_enabled())
+        self._autostart_possible = autostart.available() and not updatesmod.is_packaged()
+        self.autostart.setEnabled(self._autostart_possible)
+        form.addRow("", _with_info(self.autostart, T(
+            "NVict Pass start dan vanzelf als je je aanmeldt in Windows: geminimaliseerd en vergrendeld, zodat de "
+            "browserkoppeling meteen klaarstaat. Kan alleen in de geïnstalleerde versie van nvict.nl, niet in de versie "
+            "uit de Microsoft Store.",
+            "NVict Pass then starts by itself when you sign in to Windows: minimized and locked, so the browser "
+            "integration is ready at once. Only possible in the installed version from nvict.nl, not in the Microsoft "
+            "Store version.")))
         layout.addLayout(form)
 
         layout.addWidget(label(T("Back-up en updates", "Backup and updates"), "section"))
@@ -1085,13 +1105,20 @@ class SettingsDialog(QDialog):
         s.favorites_top = self.favorites_top.isChecked()
         s.readable_passwords = self.readable.isChecked()
         s.allow_screenshots = self.allow_screenshots.isChecked()
-        s.keep_screen_on = self.keep_screen_on.isChecked()
+        s.detail_position = self.detail_position.currentData()
         s.auto_backup_dir = self.backup_dir.text().strip()
-        s.autolock_minutes = self.autolock.value()
-        s.clipboard_seconds = self.clipboard.value()
-        if self.hello_days.value() > 0:
-            s.hello_days_last = self.hello_days.value()
-        s.hello_days = self.hello_days.value()
+        s.autolock_minutes = self.autolock.currentData()
+        s.clipboard_seconds = self.clipboard.currentData()
+        if self.hello_days.currentData() > 0:
+            s.hello_days_last = self.hello_days.currentData()
+        s.hello_days = self.hello_days.currentData()
+        if self._autostart_possible:
+            from ..core import autostart
+            try:
+                autostart.set_enabled(self.autostart.isChecked())
+            except OSError as exc:
+                QMessageBox.warning(self, "NVict Pass", T("Starten met Windows kon niet worden ingesteld: ",
+                                                          "Start with Windows could not be set: ") + str(exc))
         s.lock_on_minimize = self.minimize.isChecked()
         s.check_updates = self.updates.isChecked()
         s.save()
