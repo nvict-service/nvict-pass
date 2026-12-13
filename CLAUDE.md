@@ -196,5 +196,9 @@ Android-app in één repo. Gestart 12-12-2026.
   `nvict-auth.html`), `images\nvict_pass_logo.png` (= `msix/logo_1024.png`) en een blok `sec-nvpass` op
   `Software-Download.html`. Nog zonder schermafbeelding; Neil zet de map zelf online. Bij een functiewijziging de tekst
   daar bijwerken.
+- Software-overzicht (13-12-2026, wens Neil): op `Software-Download.html` staat per programma een banner van 1024x500
+  (`images\nvict_<naam>_banner.png`, klasse `nvict-banner`, regels onderaan `Software-Download.css`) in plaats van het
+  logo. Maken: `NVictPython\_website_banners\make_banners.py` (zie LEESMIJ daar). De schermafbeelding in de banner van
+  NVict Pass is nagemaakt met voorbeeldgegevens (`src\pass.png`); vervangen door een echte als Neil die heeft.
 - Nog te doen door Neil: naam reserveren in Partner Center, Play Console-app aanmaken, schermafbeeldingen (ook één voor
   de productpagina), website online zetten.
