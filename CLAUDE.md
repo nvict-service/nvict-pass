@@ -90,7 +90,7 @@ Android-app in één repo. Gestart 12-12-2026.
   `settings.browser_keys` per databasehash (SHA-256 van de root-UUID, zoals KeePassXC). Aanmelden in HKCU voor
   Chrome/Edge/Brave/Chromium/Vivaldi/Firefox (`register.py`); de installer meldt af bij verwijderen. Neemt de
   registratie van KeePassXC over als die er is (melding in het venster). Store-versie: register is afgeschermd,
-  waarschijnlijk werkt het daar niet (melding). **Niet in een echte browser getest**; wel tests met een nagebootste
+  waarschijnlijk werkt het daar niet (melding). In Chrome getest door Neil (13-12-2026); daarnaast tests met een nagebootste
   extensie (`tests/test_browser.py`) en een rooktest van de gebouwde exe (`tests/smoke_browser_host.py`).
 
 - **Passkeys** (wens Neil 12-12-2026, Android en Windows): opgeslagen zoals KeePassXC/KeePassDX in extra velden
@@ -168,11 +168,16 @@ Android-app in één repo. Gestart 12-12-2026.
 - Privacyverklaring en disclaimer: `legal/*.txt` (UTF-8 met BOM) → in het programma (Over), de installer en via
   `python web/make_pages.py` op de website. De Android-app linkt naar de webpagina's.
 
-## Stand (12-12-2026)
+## Stand (13-12-2026)
 
-- Windows-programma: tests en testbuild in GitHub Actions slagen; nog niet via `_nvict_build` op Neils pc gebouwd.
-- Android: testversie 1.0.2 crashte bij Database openen; opgelost (fragment). Functies van 12-12-2026 gebouwd en door
-  de tests, **niet op een toestel getest** (groepen, bijlagen, invuldienst, wisselen, wachtwoord wijzigen).
-- Windows: functies van 12-12-2026 getest met pytest en offscreen schermafdrukken; niet op een echte pc getest.
+- Windows: op Neils pc gebouwd met het Release-programma van `_nvict_build` (NVictPass aanvinken, "Code signen" uit) en
+  geïnstalleerd. Door Neil bevestigd in Chrome met KeePassXC-Browser: koppelen, invullen en de bevestiging per website
+  werken. In Chrome moet de sitetoegang van de extensie op "Op alle sites" staan, anders vraagt Chrome steeds om de
+  pagina opnieuw te laden. Nog niet door Neil bevestigd: passkeys, Windows Hello, starten met Windows, de Store-versie.
+- De map `NVict-Pass` op Neils pc is met losse bestanden bijgewerkt (niet met git): vóór een `git pull` daar eerst
+  `git fetch` en `git reset --hard origin/main`.
+- Android: testversie 1.0.2 crashte bij Database openen; opgelost (fragment). Latere functies zijn gebouwd en door de
+  tests, **niet op een toestel getest** (groepen, bijlagen, invuldienst, passkeys, wisselen, wachtwoord wijzigen).
+- Versie staat op 1.0.0 en is nog niet online gezet; het versienummer alleen wijzigen na overleg met Neil.
 - Nog te doen door Neil: keystore ook op de NAS bewaren, naam reserveren in Partner Center,
   Play Console-app aanmaken, schermafbeeldingen, productpagina op nvict.nl.
