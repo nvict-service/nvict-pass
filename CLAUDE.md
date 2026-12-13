@@ -190,5 +190,7 @@ Android-app in één repo. Gestart 12-12-2026.
 - Android: testversie 1.0.2 crashte bij Database openen; opgelost (fragment). Latere functies zijn gebouwd en door de
   tests, **niet op een toestel getest** (groepen, bijlagen, invuldienst, passkeys, wisselen, wachtwoord wijzigen).
 - Versie staat op 1.0.0 en is nog niet online gezet; het versienummer alleen wijzigen na overleg met Neil.
-- Nog te doen door Neil: keystore ook op de NAS bewaren, naam reserveren in Partner Center,
+- De keystore staat ook op de NAS: de map `NVictPython` op Neils pc (met `NVict-Pass\signing\nvict-pass.jks`) wordt naar de
+  NAS gesynchroniseerd (Neil, 13-12-2026).
+- Nog te doen door Neil: naam reserveren in Partner Center,
   Play Console-app aanmaken, schermafbeeldingen, productpagina op nvict.nl.
