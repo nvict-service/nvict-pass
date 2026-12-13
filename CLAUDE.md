@@ -136,6 +136,11 @@ Android-app in één repo. Gestart 12-12-2026.
   - Windows: browserkoppelingen staan in de database (Meta/CustomData `KPXC_BROWSER_<naam>`, zoals KeePassXC), niet
     meer in settings.json (oude verhuizen vanzelf); `set-login` op een bestaand item vraagt bevestiging in het venster;
     een update zonder sha256 wordt niet gedownload.
+  - Windows (keuze Neil 13-12-2026, "zoveel mogelijk veiligheid"): `get-logins` geeft een item pas door nadat de
+    gebruiker dat in het venster voor die site heeft toegestaan (`BrowserAccessDialog`, Enter = weigeren). "Onthouden"
+    staat per item in CustomData `KeePassXC-Browser Settings` (JSON met "Allow", zoals KeePassXC:
+    `Vault.browser_sites/allow_browser_site`); "één keer" en weigeren gelden tot de database vergrendelt
+    (`BrowserBridge._session`). Zo kan een gekaapte extensie niets ongezien opvragen.
   - Bekende grenzen: een programma dat onder hetzelfde Windows-account draait kan met de pipe praten (zoals bij
     KeePassXC); een gekoppelde app op Android wordt herkend aan de pakketnaam; geheimen staan als gewone tekst in het
     werkgeheugen zolang de kluis open is.

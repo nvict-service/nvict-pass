@@ -22,6 +22,7 @@ Wat is er nieuw in NVict Pass 1.0.0:
 - De gegevens van het gekozen item staan naar keuze rechts van de lijst, onder de lijst of worden niet getoond.
 - Starten met Windows: NVict Pass start dan geminimaliseerd en vergrendeld bij het aanmelden.
 - Uiterlijk: twaalf accentkleuren. In Instellingen staat de uitleg achter een i-symbool.
+- De browser krijgt de inloggegevens van een website pas nadat u dat in NVict Pass voor die website heeft toegestaan (één keer of onthouden).
 - Extra beveiliging van de browserkoppeling: de koppeling met uw browser staat versleuteld in de database zelf, een bestaand wachtwoord wordt alleen na uw bevestiging vervangen en gegevens worden alleen ingevuld op het juiste domein (ook bij gedeelde domeinen zoals github.io).
 - Een update wordt alleen geïnstalleerd als de controlesom klopt.
 - Ontgrendelen met Windows Hello. Om de 7 dagen (instelbaar, of nooit) vraagt NVict Pass toch uw hoofdwachtwoord.

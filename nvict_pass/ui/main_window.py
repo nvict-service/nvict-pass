@@ -977,6 +977,12 @@ class MainWindow(QMainWindow):
         dialog = dialogs.BrowserAssociateDialog(self, db_name)
         return dialog.name() if dialog.exec() else None
 
+    def ask_browser_access(self, site: str, items: list):
+        """De browser vraagt de gegevens van items voor een site. Geeft (toegestane uuids, onthouden) of None."""
+        self.bring_to_front()
+        dialog = dialogs.BrowserAccessDialog(self, site, items)
+        return (dialog.chosen(), dialog.remember()) if dialog.exec() else None
+
     def ask_browser_update(self, title: str, username: str) -> bool:
         """Bevestiging voordat de browser het wachtwoord van een bestaand item vervangt."""
         self.bring_to_front()

@@ -1245,6 +1245,46 @@ class BrowserAssociateDialog(QDialog):
         return self.edit.text().strip()
 
 
+class BrowserAccessDialog(QDialog):
+    """De browser vraagt voor het eerst de inloggegevens van een site: toestaan of weigeren."""
+
+    def __init__(self, parent, site: str, items: list):
+        super().__init__(parent)
+        self.setWindowTitle(T("Inloggegevens aan de browser geven?", "Give login details to the browser?"))
+        self.setMinimumWidth(480)
+        layout = QVBoxLayout(self)
+        layout.addWidget(label(T(
+            f"De browser vraagt de inloggegevens voor <b>{html.escape(site)}</b>.<br>"
+            "Sta dit alleen toe als je zelf op die website wilt inloggen.",
+            f"The browser asks for the login details for <b>{html.escape(site)}</b>.<br>"
+            "Only allow this if you want to sign in to that website yourself.")))
+        self._boxes: list[tuple[str, QCheckBox]] = []
+        for uid, title, username in items:
+            box = QCheckBox(f"{title}  ·  {username}" if username else title)
+            box.setChecked(True)
+            layout.addWidget(box)
+            self._boxes.append((uid, box))
+        self._remember = QCheckBox(T("Onthouden voor deze website", "Remember for this website"))
+        self._remember.setChecked(True)
+        layout.addSpacing(6)
+        layout.addWidget(self._remember)
+        box = QDialogButtonBox()
+        allow = primary(QPushButton(T("Toestaan", "Allow")))
+        deny = QPushButton(T("Weigeren", "Deny"))
+        deny.setDefault(True)   # Enter weigert: toestaan vraagt een bewuste klik
+        box.addButton(allow, QDialogButtonBox.ButtonRole.AcceptRole)
+        box.addButton(deny, QDialogButtonBox.ButtonRole.RejectRole)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        layout.addWidget(box)
+
+    def chosen(self) -> list[str]:
+        return [uid for uid, box in self._boxes if box.isChecked()]
+
+    def remember(self) -> bool:
+        return self._remember.isChecked()
+
+
 # ------------------------------------------------------------------ delen tussen apparaten
 
 class ShareDialog(QDialog):

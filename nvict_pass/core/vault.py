@@ -13,6 +13,7 @@ Belangrijkste keuzes:
 """
 from __future__ import annotations
 
+import json
 import base64
 from copy import deepcopy
 import hashlib
@@ -350,6 +351,40 @@ class Vault:
         """Browserkoppeling opslaan of (met None) weghalen."""
         _set_custom_data(self._kp.tree.getroot().find("Meta"), BROWSER_PREFIX + name, key)
         self.save()
+
+    def browser_sites(self, uid: str) -> set[str]:
+        """Websites waarvoor de browser de gegevens van dit item mag opvragen (door de gebruiker toegestaan).
+        Opgeslagen zoals KeePassXC dat doet: CustomData "KeePassXC-Browser Settings" met een lijst "Allow"."""
+        raw = _custom_data(self._find(uid)._element, BROWSER_SETTINGS)
+        try:
+            allowed = json.loads(raw or "{}").get("Allow") or []
+        except (ValueError, AttributeError):
+            allowed = []
+        return {str(host).lower() for host in allowed if host}
+
+    def allow_browser_site(self, uids: list[str], site: str) -> None:
+        """Onthouden dat de browser deze items voor `site` mag opvragen. Eén keer opslaan voor alle items."""
+        changed = False
+        for uid in uids:
+            entry = self._find(uid)
+            raw = _custom_data(entry._element, BROWSER_SETTINGS)
+            try:
+                settings = json.loads(raw or "{}")
+                if not isinstance(settings, dict):
+                    settings = {}
+            except ValueError:
+                settings = {}
+            allowed = [str(h) for h in (settings.get("Allow") or []) if h]
+            if site.lower() in (h.lower() for h in allowed):
+                continue
+            settings["Allow"] = allowed + [site.lower()]
+            settings.setdefault("Deny", [])
+            settings.setdefault("Realm", "")
+            _set_custom_data(entry._element, BROWSER_SETTINGS, json.dumps(settings))
+            entry.touch(modify=True)
+            changed = True
+        if changed:
+            self.save()
 
     # --- lezen -------------------------------------------------------------
 
@@ -1021,6 +1056,7 @@ def _move(kp: PyKeePass, element, target_group_element) -> None:
 
 FAVORITE = "NVictPass.Favorite"
 BROWSER_PREFIX = "KPXC_BROWSER_"
+BROWSER_SETTINGS = "KeePassXC-Browser Settings"
 GROUP_COLOR = "NVictPass.Color"
 
 

@@ -177,7 +177,7 @@ class BrowserBridge(QObject):
         elif action == "get-logins":
             vault = self._vault(trigger_unlock)
             self._check_keys(vault, data)
-            reply("ok", self._logins(vault, data))
+            self._logins(vault, data, reply)
         elif action == "set-login":
             vault = self._vault(trigger_unlock)
             self._check_keys(vault, {"keys": data.get("keys"), "id": data.get("id"),
@@ -225,22 +225,64 @@ class BrowserBridge(QObject):
             on_done=lambda _r: reply("ok", {"hash": self._hash(vault), "id": name}),
             on_error=lambda exc: reply("error", protocol.ERR_UNKNOWN, str(exc)))
 
-    def _logins(self, vault, data) -> dict:
+    def _session(self, vault) -> dict:
+        """Wat voor deze geopende database al beantwoord is (tot vergrendelen): per site de items die één keer
+        zijn toegestaan of geweigerd, zodat dezelfde vraag niet steeds terugkomt."""
+        store = self.__dict__.setdefault("_sessions", {})
+        if id(vault) not in store:
+            store.clear()   # een andere of opnieuw geopende database: oude antwoorden vervallen
+            store[id(vault)] = {"allowed": {}, "denied": {}, "asking": False}
+        return store[id(vault)]
+
+    def _logins(self, vault, data, reply) -> None:
+        """Inloggegevens voor een site. Een item gaat pas naar de browser nadat de gebruiker dat in NVict Pass
+        voor die site heeft toegestaan: een gekaapte extensie kan zo niets ongezien opvragen."""
         site = host_of(str(data.get("url") or ""))
         if not site:
             raise BackendError(protocol.ERR_NO_URL, "No URL provided")
-        found = []
+        matches = []
         for e in vault.entries():
             urls = [e.url] + [f.value for f in e.fields if f.name.upper().startswith(("URL", "KP2A_URL"))]
             if any(same_site(host_of(u), site) for u in urls if u and not u.startswith("androidapp://")):
-                found.append({
-                    "login": e.username, "name": e.title, "password": e.password, "uuid": _hex_uuid(e.uuid),
-                    "group": e.group_path or vault.name, "totp": "", "expired": "false", "skipAutoSubmit": "false",
-                    "stringFields": [],
-                })
-        if not found:
+                matches.append(e)
+        if not matches:
             raise BackendError(protocol.ERR_NO_LOGINS, "No logins found")
-        return {"count": str(len(found)), "entries": found, "hash": self._hash(vault)}
+
+        session = self._session(vault)
+        once = session["allowed"].setdefault(site, set())
+        denied = session["denied"].setdefault(site, set())
+        allowed = [e for e in matches if e.uuid in once or site in vault.browser_sites(e.uuid)]
+        pending = [e for e in matches if e not in allowed and e.uuid not in denied]
+
+        def answer(entries):
+            if not entries:
+                reply("error", protocol.ERR_NO_LOGINS, "No logins found")
+                return
+            found = [{
+                "login": e.username, "name": e.title, "password": e.password, "uuid": _hex_uuid(e.uuid),
+                "group": e.group_path or vault.name, "totp": "", "expired": "false", "skipAutoSubmit": "false",
+                "stringFields": [],
+            } for e in entries]
+            reply("ok", {"count": str(len(found)), "entries": found, "hash": self._hash(vault)})
+
+        if not pending or session["asking"]:
+            # niets te vragen, of er staat al een vraag open: alleen wat al toegestaan is
+            answer(allowed)
+            return
+        session["asking"] = True
+        try:
+            choice = self.window.ask_browser_access(site, [(e.uuid, e.title, e.username) for e in pending])
+        finally:
+            session["asking"] = False
+        chosen, remember = choice if choice else ([], False)
+        denied.update(e.uuid for e in pending if e.uuid not in chosen)
+        once.update(chosen)
+        result = allowed + [e for e in pending if e.uuid in chosen]
+        if chosen and remember:
+            self.window.run_for_browser(vault.allow_browser_site, list(chosen), site,
+                                        on_done=lambda _r: answer(result), on_error=lambda _exc: answer(result))
+        else:
+            answer(result)
 
     def _set_login(self, vault, data, reply):
         login = str(data.get("login") or "")

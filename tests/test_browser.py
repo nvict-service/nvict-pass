@@ -112,6 +112,7 @@ class FakeWindow:
         self.settings = settings
         self.answer = answer
         self.locked = False
+        self.access_asked = []
 
     def bring_to_front(self):
         pass
@@ -123,6 +124,14 @@ class FakeWindow:
         return self.update_answer
 
     update_answer = True
+
+    def ask_browser_access(self, site, items):
+        self.access_asked.append((site, [title for _uid, title, _user in items]))
+        if self.access_answer is None:
+            return None
+        return [uid for uid, _title, _user in items], self.access_answer
+
+    access_answer = True       # True = toestaan en onthouden, False = één keer, None = weigeren
 
     def run_for_browser(self, fn, *args, on_done=None, on_error=None):
         try:
@@ -277,3 +286,34 @@ def test_association_lives_in_the_database(bridge_setup, tmp_path):
     assert window.vault.browser_keys() == {"Chrome": "ID1", "Edge": "ID2"}
     window.vault.set_browser_key("Edge", None)
     assert _call(bridge, "test-associate", {"id": "Edge", "key": "ID2"})[0] == "error"
+
+
+def test_logins_need_permission_per_site(bridge_setup, tmp_path):
+    _app, window, bridge = bridge_setup
+    _call(bridge, "associate", {"key": "ck", "idKey": "ID1"})
+    keys = [{"id": "Chrome", "key": "ID1"}]
+    ask = {"url": "https://login.mijnbank.nl/sso", "keys": keys}
+    # Geweigerd: niets naar de browser, en niet opnieuw vragen zolang de database open is
+    window.access_answer = None
+    assert _call(bridge, "get-logins", ask) == ("error", protocol.ERR_NO_LOGINS)
+    assert _call(bridge, "get-logins", ask) == ("error", protocol.ERR_NO_LOGINS)
+    assert window.access_asked == [("login.mijnbank.nl", ["Bank"])]
+    # Een andere site van hetzelfde item wordt apart gevraagd; "één keer" wordt niet opgeslagen
+    window.access_answer = False
+    once = {"url": "https://mijnbank.nl/", "keys": keys}
+    assert _call(bridge, "get-logins", once)[0] == "ok"
+    assert _call(bridge, "get-logins", once)[0] == "ok"
+    assert len(window.access_asked) == 2
+    bank = next(e for e in window.vault.entries() if e.title == "Bank")
+    assert window.vault.browser_sites(bank.uuid) == set()
+    # Toestaan en onthouden: staat in de database en wordt na opnieuw openen niet meer gevraagd
+    window.access_answer = True
+    kind, result = _call(bridge, "get-logins", {"url": "https://portaal.example.com/", "keys": keys})
+    assert kind == "ok" and result["count"] == "1"
+    reopened = Vault.open(tmp_path / "Wachtwoorden.kdbx", composite_key(PW))
+    portal = next(e for e in reopened.entries() if e.title == "Portaal")
+    assert reopened.browser_sites(portal.uuid) == {"portaal.example.com"}
+    window.vault = reopened
+    asked = len(window.access_asked)
+    assert _call(bridge, "get-logins", {"url": "https://portaal.example.com/", "keys": keys})[0] == "ok"
+    assert len(window.access_asked) == asked
