@@ -146,7 +146,8 @@ Android-app in één repo. Gestart 12-12-2026.
   lichte thema bijna onzichtbaar). Gegevens van het item: `settings.detail_position` right / bottom / hidden
   (`set_detail_position`, binnenste splitter `content`). Instellingen › Beveiliging gebruikt alleen keuzelijsten (geen
   getalvelden). Pijltjes van keuzelijsten en getalvelden zijn eigen afbeeldingen in de tekstkleur (`theme._arrow_files`,
-  map `%LOCALAPPDATA%\NVict Pass\Thema`). "Scherm aan houden bij een getoond wachtwoord" bestaat op Windows niet meer
+  map `%LOCALAPPDATA%\NVict Pass\Thema`). Vinkjes en keuzerondjes hebben een eigen rand en vulling (in het donkere
+  thema was een vinkje niet te zien, gemeld door Neil 13-12-2026). "Scherm aan houden bij een getoond wachtwoord" bestaat op Windows niet meer
   (alleen Android). **Starten met Windows:** `core/autostart.py` (HKCU Run "NVict Pass", parameter `--autostart` =
   geminimaliseerd starten); alleen in de geïnstalleerde versie, niet in de Store-versie; de installer haalt de regel weg.
 - **KeePassHttp** (vraag Neil 13-12-2026): wordt niet ondersteund. De instellingen die KeePassHttp in de database zette

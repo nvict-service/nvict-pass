@@ -130,12 +130,14 @@ def _arrow_files(c: dict) -> dict:
     from PySide6.QtGui import QPainter, QPen, QPixmap, QPolygonF
 
     from ..core.paths import local_dir
-    out = {"up": "", "down": ""}
+    out = {"up": "", "down": "", "check": ""}
     try:
         folder = local_dir() / "Thema"
         folder.mkdir(parents=True, exist_ok=True)
-        color = QColor(c["TEXT"])
-        for name, points in (("up", ((5, 15), (12, 8), (19, 15))), ("down", ((5, 9), (12, 16), (19, 9)))):
+        for name, points in (("up", ((5, 15), (12, 8), (19, 15))), ("down", ((5, 9), (12, 16), (19, 9))),
+                             ("check", ((5, 12), (10, 17), (19, 7)))):
+            # het vinkje staat op een vlak in de accentkleur
+            color = QColor(c["ON_ACCENT"] if name == "check" else c["TEXT"])
             path = folder / f"{name}_{color.name()[1:]}.png"
             if not path.exists():
                 pix = QPixmap(24, 24)
@@ -223,6 +225,24 @@ def stylesheet(c: dict, k: float = 1.0) -> str:
         background-color: {c["HOVER"]};
     }}
     QComboBox::down-arrow {{ image: url("{arrows["down"]}"); width: 12px; height: 12px; }}
+    QCheckBox, QRadioButton {{ spacing: 8px; }}
+    QCheckBox::indicator, QRadioButton::indicator {{
+        width: 16px; height: 16px;
+        border: 2px solid {c["MUTED"]};
+        background-color: {c["CARD"]};
+    }}
+    QCheckBox::indicator {{ border-radius: 4px; }}
+    QRadioButton::indicator {{ border-radius: 10px; }}
+    QCheckBox::indicator:hover, QRadioButton::indicator:hover {{ border-color: {c["ACCENT"]}; }}
+    QCheckBox::indicator:checked {{
+        border-color: {c["ACCENT"]}; background-color: {c["ACCENT"]};
+        image: url("{arrows["check"]}");
+    }}
+    QRadioButton::indicator:checked {{
+        width: 8px; height: 8px;
+        border: 6px solid {c["ACCENT"]}; background-color: {c["ON_ACCENT"]};
+    }}
+    QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{ border-color: {c["BORDER"]}; }}
     QToolButton[ribbon="true"] {{ padding: 4px 8px; font-size: {pt(9)}; }}
     QFrame#ribbonline {{ color: {c["BORDER"]}; margin: 6px 6px; }}
     QWidget#ribbon {{ background-color: {c["CARD"]}; border-bottom: 1px solid {c["BORDER"]}; }}
