@@ -184,7 +184,9 @@ Android-app in één repo. Gestart 12-12-2026.
 - Windows: op Neils pc gebouwd met het Release-programma van `_nvict_build` (NVictPass aanvinken, "Code signen" uit) en
   geïnstalleerd. Door Neil bevestigd in Chrome met KeePassXC-Browser: koppelen, invullen en de bevestiging per website
   werken. In Chrome moet de sitetoegang van de extensie op "Op alle sites" staan, anders vraagt Chrome steeds om de
-  pagina opnieuw te laden. Nog niet door Neil bevestigd: passkeys, Windows Hello, starten met Windows, de Store-versie.
+  pagina opnieuw te laden. Een passkey opslaan via de extensie werkt ook (Neil 13-12-2026; in de
+  extensie moet "Passkeys inschakelen" aan staan, anders slaat Windows hem zelf op). Nog niet door Neil bevestigd:
+  inloggen met een passkey, Windows Hello, starten met Windows, de Store-versie.
 - De map `NVict-Pass` op Neils pc is met losse bestanden bijgewerkt (niet met git): vóór een `git pull` daar eerst
   `git fetch` en `git reset --hard origin/main`.
 - Android: testversie 1.0.2 crashte bij Database openen; opgelost (fragment). Latere functies zijn gebouwd en door de
