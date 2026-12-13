@@ -192,5 +192,9 @@ Android-app in één repo. Gestart 12-12-2026.
 - Versie staat op 1.0.0 en is nog niet online gezet; het versienummer alleen wijzigen na overleg met Neil.
 - De keystore staat ook op de NAS: de map `NVictPython` op Neils pc (met `NVict-Pass\signing\nvict-pass.jks`) wordt naar de
   NAS gesynchroniseerd (Neil, 13-12-2026).
-- Nog te doen door Neil: naam reserveren in Partner Center,
-  Play Console-app aanmaken, schermafbeeldingen, productpagina op nvict.nl.
+- Website (13-12-2026): in de lokale map `nvict-web` staan `nvict-pass.html` + `nvict-pass.css` (opzet van
+  `nvict-auth.html`), `images\nvict_pass_logo.png` (= `msix/logo_1024.png`) en een blok `sec-nvpass` op
+  `Software-Download.html`. Nog zonder schermafbeelding; Neil zet de map zelf online. Bij een functiewijziging de tekst
+  daar bijwerken.
+- Nog te doen door Neil: naam reserveren in Partner Center, Play Console-app aanmaken, schermafbeeldingen (ook één voor
+  de productpagina), website online zetten.
