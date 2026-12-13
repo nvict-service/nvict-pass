@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   MSIX-manifest (sjabloon) voor de Microsoft Store-versie van NVict Pass.
-  De ${...}-velden vult _nvict_build/nvict_build/msix.py in uit app_meta.yaml en version.py.
+  De velden met een dollarteken en accolades vult _nvict_build/nvict_build/msix.py in uit app_meta.yaml en version.py.
   Identity Name en Publisher moeten exact overeenkomen met "Productidentiteit" in Partner Center.
 -->
 <Package
