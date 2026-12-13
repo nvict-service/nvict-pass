@@ -10,6 +10,7 @@ import android.view.View
 import android.view.autofill.AutofillId
 import android.view.autofill.AutofillManager
 import nl.nvict.pass.data.EntryItem
+import nl.nvict.pass.data.Sites
 import nl.nvict.pass.data.Vault
 import java.util.Locale
 
@@ -46,6 +47,8 @@ data class LoginForm(
     val windowTitle: String,
     val username: String?,
     val password: String?,
+    /** De pagina is niet versleuteld (http): dan staat er niets direct in de lijst. */
+    val insecure: Boolean = false,
 ) {
     val allIds: List<AutofillId> get() = usernameIds + passwordIds
     val isEmpty: Boolean get() = usernameIds.isEmpty() && passwordIds.isEmpty()
@@ -70,8 +73,14 @@ object FormParser {
         val last = structures.last()
         val fields = mutableListOf<Field>()
         var webDomain: String? = null
+        var insecure = false
         fun visit(node: AssistStructure.ViewNode) {
-            node.webDomain?.takeIf { it.isNotBlank() }?.let { if (webDomain == null) webDomain = it }
+            node.webDomain?.takeIf { it.isNotBlank() }?.let {
+                if (webDomain == null) {
+                    webDomain = it
+                    insecure = android.os.Build.VERSION.SDK_INT >= 28 && node.webScheme.equals("http", ignoreCase = true)
+                }
+            }
             val id = node.autofillId
             if (id != null && node.autofillType == View.AUTOFILL_TYPE_TEXT && node.visibility == View.VISIBLE) {
                 fields.add(Field(id, classify(node), node.autofillValue?.takeIf { it.isText }?.textValue?.toString()))
@@ -104,6 +113,7 @@ object FormParser {
             windowTitle = title,
             username = username,
             password = password,
+            insecure = insecure,
         )
     }
 
@@ -178,7 +188,7 @@ object Matcher {
         val domain = form.webDomain
         if (!domain.isNullOrBlank()) {
             val urls = listOf(entry.url) + entry.fields.filter { it.name.startsWith("KP2A_URL") || it.name.startsWith("URL") }.map { it.value }
-            return urls.any { sameSite(hostOf(it), domain) }
+            return urls.any { Sites.sameSite(Sites.hostOf(it), domain) }
         }
         val pkg = form.packageName
         if (pkg.isBlank()) return false
@@ -187,16 +197,4 @@ object Matcher {
     }
 
     fun find(entries: List<EntryItem>, form: LoginForm): List<EntryItem> = entries.filter { matches(it, form) }
-
-    private fun hostOf(url: String): String {
-        if (url.isBlank() || url.startsWith("androidapp://")) return ""
-        val full = if (url.contains("://")) url else "https://$url"
-        return (Uri.parse(full).host ?: "").lowercase(Locale.ROOT).removePrefix("www.")
-    }
-
-    /** Zelfde site: gelijk, of de een is een subdomein van de ander (login.bank.nl en bank.nl). */
-    private fun sameSite(entryHost: String, domain: String): Boolean {
-        if (entryHost.isBlank()) return false
-        return entryHost == domain || domain.endsWith(".$entryHost") || entryHost.endsWith(".$domain")
-    }
 }

@@ -3,6 +3,7 @@ package nl.nvict.pass.data
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -14,8 +15,19 @@ import java.io.File
  */
 object Session {
     @Volatile
-    var vault: Vault? = null
-        private set
+    private var opened: Vault? = null
+
+    /** Tijdstip (klok die doorloopt in slaapstand) waarop de database op slot moet; 0 = niet gepland. */
+    @Volatile
+    private var lockAt = 0L
+
+    /** De open database, of null. Is de vergrendeltijd verstreken (ook als het toestel sliep), dan gaat hij eerst op slot. */
+    val vault: Vault?
+        get() {
+            val deadline = lockAt
+            if (deadline != 0L && opened != null && SystemClock.elapsedRealtime() >= deadline) appContext?.let(::close)
+            return opened
+        }
 
     /** Alles wat de database wijzigt, loopt na elkaar via deze lock. */
     val lock = Mutex()
@@ -30,13 +42,15 @@ object Session {
 
     fun open(context: Context, opened: Vault) {
         appContext = context.applicationContext
-        vault = opened
+        lockAt = 0L
+        this.opened = opened
         changed()
     }
 
     fun close(context: Context) {
         handler.removeCallbacks(autoLock)
-        vault = null
+        lockAt = 0L
+        opened = null
         clearAttachmentCache(context)
         changed()
     }
@@ -49,18 +63,26 @@ object Session {
     fun backgrounded(context: Context, minutes: Int) {
         appContext = context.applicationContext
         handler.removeCallbacks(autoLock)
-        if (vault == null) return
-        if (minutes <= 0) close(context) else handler.postDelayed(autoLock, minutes * 60_000L)
+        if (opened == null) return
+        if (minutes <= 0) {
+            close(context)
+        } else {
+            // De timer loopt niet door als het toestel slaapt; daarom ook het tijdstip bewaren en dat steeds controleren
+            lockAt = SystemClock.elapsedRealtime() + minutes * 60_000L
+            handler.postDelayed(autoLock, minutes * 60_000L)
+        }
     }
 
     fun foregrounded() {
+        vault // vergrendelt als de tijd intussen verstreken is
         handler.removeCallbacks(autoLock)
+        lockAt = 0L
     }
 
     /** Map voor geopende bijlagen; wordt bij vergrendelen leeggemaakt. */
     fun attachmentDir(context: Context): File = File(context.cacheDir, "attachments").apply { mkdirs() }
 
-    private fun clearAttachmentCache(context: Context) {
+    fun clearAttachmentCache(context: Context) {
         try {
             File(context.cacheDir, "attachments").deleteRecursively()
         } catch (_: Exception) {

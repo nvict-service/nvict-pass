@@ -21,11 +21,17 @@ BLACK = dict(DARK, BG="#000000", CARD="#121212", BORDER="#2a2a2a", MUTED="#9a9a9
 #: accentkleuren, gelijk aan Android: (naam NL, naam EN, licht, donker = op een donkere achtergrond)
 ACCENTS = {
     "blue": ("Blauw", "Blue", "#10a2dd", "#10a2dd"),
+    "indigo": ("Indigo", "Indigo", "#4755c9", "#8490f2"),
     "purple": ("Paars", "Purple", "#8559a5", "#a77fc6"),
-    "green": ("Groen", "Green", "#23884c", "#3cbf72"),
-    "orange": ("Oranje", "Orange", "#d2690a", "#f28c28"),
+    "pink": ("Roze", "Pink", "#c2407e", "#f277ad"),
     "red": ("Rood", "Red", "#d13438", "#ff6b6e"),
+    "orange": ("Oranje", "Orange", "#d2690a", "#f28c28"),
+    "yellow": ("Geel", "Yellow", "#a67800", "#f2c230"),
+    "green": ("Groen", "Green", "#23884c", "#3cbf72"),
+    "teal": ("Zeegroen", "Teal", "#0f8a80", "#2cc4b6"),
+    "brown": ("Bruin", "Brown", "#8a5a3c", "#c08f6e"),
     "graphite": ("Grafiet", "Graphite", "#5f6b7a", "#9aa6b4"),
+    "mono": ("Zwart-wit", "Black and white", "#2b2b2b", "#e6e6e6"),
 }
 TEXT_SCALE = {"small": 0.9, "normal": 1.0, "large": 1.15, "xlarge": 1.3}
 
@@ -58,6 +64,16 @@ def _mix(a: str, b: str, amount: float) -> str:
     return QColor(r, g, bl).name()
 
 
+def _luminance(color: str) -> float:
+    """Relatieve helderheid (WCAG), gelijk aan `Color.luminance()` op Android."""
+    c = QColor(color)
+
+    def channel(v: float) -> float:
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * channel(c.redF()) + 0.7152 * channel(c.greenF()) + 0.0722 * channel(c.blueF())
+
+
 def palette_for(mode: str, accent: str = "blue") -> dict:
     """De kleuren voor een thema (system / light / dark / black) en accentkleur."""
     dark = mode in ("dark", "black") or (mode not in ("light",) and _system_is_dark())
@@ -73,7 +89,7 @@ def palette_for(mode: str, accent: str = "blue") -> dict:
         c["ACCENT_DARK"] = _mix(light_color, "#000000", 0.2)
         c["HOVER"] = _mix("#ffffff", light_color, 0.10)
     # tekst op een accentvlak: donker bij een lichte accentkleur (grafiet in donker thema)
-    c["ON_ACCENT"] = "#14181d" if QColor(c["ACCENT"]).lightnessF() > 0.62 else "#ffffff"
+    c["ON_ACCENT"] = "#14181d" if (accent == "graphite" and dark) or _luminance(c["ACCENT"]) > 0.40 else "#ffffff"
     if accent == "purple":
         c["PURPLE"] = "#10a2dd"
     return c

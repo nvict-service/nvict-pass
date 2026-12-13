@@ -21,7 +21,7 @@ class PasskeysTest {
     private fun createRequest(algs: List<Int> = listOf(Passkeys.ES256, Passkeys.RS256), rp: String = "example.com") = JSONObject()
         .put("challenge", challenge)
         .put("rp", JSONObject().put("id", rp).put("name", "Voorbeeld"))
-        .put("user", JSONObject().put("id", Passkeys.b64url("gebruiker-1".toByteArray())).put("name", "neil@example.com"))
+        .put("user", JSONObject().put("id", Passkeys.b64url("gebruiker-1".toByteArray())).put("name", "jan@example.com"))
         .put("pubKeyCredParams", JSONArray().apply { algs.forEach { put(JSONObject().put("type", "public-key").put("alg", it)) } })
         .toString()
 
@@ -58,7 +58,7 @@ class PasskeysTest {
     fun registerAndSignInEs256() {
         val reg = Passkeys.register(createRequest(), origin, "login.example.com", null)
         assertEquals("example.com", reg.rpId)
-        assertEquals("neil@example.com", reg.username)
+        assertEquals("jan@example.com", reg.username)
         val response = JSONObject(reg.responseJson).getJSONObject("response")
         assertEquals(Passkeys.ES256, response.getInt("publicKeyAlgorithm"))
         val created = JSONObject(String(Passkeys.b64urlDecode(response.getString("clientDataJSON"))))

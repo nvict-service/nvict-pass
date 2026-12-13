@@ -35,6 +35,11 @@ class Prefs(context: Context) {
         get() = prefs.getInt("biometric_days_last", 7)
         set(value) = prefs.edit().putInt("biometric_days_last", value).apply()
 
+    /** Is na de installatie al aangeboden om de invuldienst aan te zetten? */
+    var autofillOffered: Boolean
+        get() = prefs.getBoolean("autofill_offered", false)
+        set(value) = prefs.edit().putBoolean("autofill_offered", value).apply()
+
     /** Laatst gekozen groep bij opslaan via de invuldienst. */
     var autofillGroup: String
         get() = prefs.getString("autofill_group", "") ?: ""

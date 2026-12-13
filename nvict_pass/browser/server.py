@@ -18,6 +18,7 @@ from PySide6.QtCore import QObject
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from ..core import generator, passkeys
+from ..core.sites import host_of, same_site
 from . import protocol
 from .protocol import BackendError
 
@@ -25,24 +26,6 @@ from .protocol import BackendError
 def database_hash(root_uuid: str) -> str:
     """Zoals KeePassXC: SHA-256 van de UUID van de hoofdgroep."""
     return hashlib.sha256(uuidlib.UUID(root_uuid).bytes).hexdigest()
-
-
-def host_of(url: str) -> str:
-    if not url:
-        return ""
-    full = url if "://" in url else "https://" + url
-    try:
-        host = (urlsplit(full).hostname or "").lower()
-    except ValueError:
-        return ""
-    return host[4:] if host.startswith("www.") else host
-
-
-def same_site(entry_host: str, site: str) -> bool:
-    """Zelfde site: gelijk, of de een is een subdomein van de ander (login.bank.nl en bank.nl)."""
-    if not entry_host or not site:
-        return False
-    return entry_host == site or site.endswith("." + entry_host) or entry_host.endswith("." + site)
 
 
 class _Connection:
@@ -157,7 +140,18 @@ class BrowserBridge(QObject):
         return database_hash(vault.root_uuid)
 
     def _keys(self, vault) -> dict:
-        return dict(self.window.settings.browser_keys.get(self._hash(vault), {}))
+        """Koppelingen uit de database. Een koppeling die nog in het instellingenbestand stond (eerdere versie)
+        verhuist eerst naar de database: daar is hij versleuteld."""
+        settings = self.window.settings
+        old = settings.browser_keys.get(self._hash(vault))
+        if old:
+            known = vault.browser_keys()
+            for name, key in old.items():
+                if name not in known:
+                    vault.set_browser_key(name, key)
+            settings.browser_keys = {h: k for h, k in settings.browser_keys.items() if h != self._hash(vault)}
+            settings.save()
+        return vault.browser_keys()
 
     def _check_keys(self, vault, data: dict) -> None:
         """Minstens één van de meegestuurde koppelingen moet bij deze database horen."""
@@ -221,16 +215,15 @@ class BrowserBridge(QObject):
         name = self.window.ask_browser_association(vault.name)
         if not name:
             raise BackendError(protocol.ERR_ACTION_DENIED, "Action cancelled or denied")
-        settings = self.window.settings
-        keys = dict(settings.browser_keys.get(self._hash(vault), {}))
+        keys = self._keys(vault)
         base, n = name, 2
         while name in keys:  # zelfde naam al in gebruik door een andere browser
             name = f"{base} {n}"
             n += 1
-        keys[name] = data["idKey"]
-        settings.browser_keys = {**settings.browser_keys, self._hash(vault): keys}
-        settings.save()
-        reply("ok", {"hash": self._hash(vault), "id": name})
+        self.window.run_for_browser(
+            vault.set_browser_key, name, data["idKey"],
+            on_done=lambda _r: reply("ok", {"hash": self._hash(vault), "id": name}),
+            on_error=lambda exc: reply("error", protocol.ERR_UNKNOWN, str(exc)))
 
     def _logins(self, vault, data) -> dict:
         site = host_of(str(data.get("url") or ""))
@@ -272,6 +265,9 @@ class BrowserBridge(QObject):
                 entry = vault.get(uid)
             except Exception:
                 raise BackendError(protocol.ERR_NO_VALID_UUID, "No valid UUID provided")
+            # Een bestaand wachtwoord overschrijven gebeurt nooit zonder bevestiging in NVict Pass zelf
+            if not self.window.ask_browser_update(entry.title, login or entry.username):
+                raise BackendError(protocol.ERR_ACTION_DENIED, "Action cancelled or denied")
             self.window.run_for_browser(vault.update, uid, entry.title, login or entry.username, password, entry.url,
                                         entry.notes, entry.fields, None, on_done=done, on_error=failed)
         else:

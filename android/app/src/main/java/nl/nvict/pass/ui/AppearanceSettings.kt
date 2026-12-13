@@ -136,7 +136,7 @@ internal fun AppearanceSection() {
 /** Voorbeeld van een item in de lijst met de huidige keuzes. */
 @Composable
 private fun LookPreview(look: Appearance) {
-    val sample = EntryItem(UUID(0, 1), T("Voorbeeldbank", "Sample bank"), "neil@voorbeeld.nl", "x", "https://www.voorbeeld.nl", icon = 37)
+    val sample = EntryItem(UUID(0, 1), T("Voorbeeldbank", "Sample bank"), "naam@voorbeeld.nl", "x", "https://www.voorbeeld.nl", icon = 37)
     val sub = when (look.details) {
         "username" -> sample.username
         "website" -> hostOf(sample.url)
@@ -176,18 +176,8 @@ private fun Swatch(selected: Boolean, label: String, brush: Brush, icon: (@Compo
 }
 
 @Composable
-private fun SwitchRow(title: String, checked: Boolean, hint: String = "", onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onChange(!checked) }.padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title)
-            if (hint.isNotEmpty()) Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
+private fun SwitchRow(title: String, checked: Boolean, hint: String = "", onChange: (Boolean) -> Unit) =
+    SettingSwitch(title, checked, hint, onChange)
 
 @Composable
 private fun ChoiceRow(title: String, choices: List<Choice>, current: String, onClick: () -> Unit) {

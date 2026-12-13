@@ -18,6 +18,9 @@ Wat is er nieuw in NVict Pass 1.0.0:
 - Noodblad: na het maken van een database drukt u een blad af waarop u zelf uw hoofdwachtwoord schrijft. Gebruikt u een sleutelbestand, dan staat er ook een herstelcode op.
 - Passkeys: inloggen zonder wachtwoord. Met de extensie KeePassXC-Browser maakt en gebruikt NVict Pass passkeys in Chrome, Edge, Brave en Firefox. Ze staan versleuteld in uw kluis, net als bij KeePassXC, en werken ook in de app voor Android.
 - Schermafbeeldingen, schermopnames en schermdelen van NVict Pass zijn standaard geblokkeerd; dat zet u in Instellingen aan of uit. Ook instelbaar: het scherm blijft aan zolang een wachtwoord zichtbaar is.
+- Uiterlijk: twaalf accentkleuren. In Instellingen staat de uitleg achter een i-symbool.
+- Extra beveiliging van de browserkoppeling: de koppeling met uw browser staat versleuteld in de database zelf, een bestaand wachtwoord wordt alleen na uw bevestiging vervangen en gegevens worden alleen ingevuld op het juiste domein (ook bij gedeelde domeinen zoals github.io).
+- Een update wordt alleen geïnstalleerd als de controlesom klopt.
 - Ontgrendelen met Windows Hello. Om de 7 dagen (instelbaar, of nooit) vraagt NVict Pass toch uw hoofdwachtwoord.
 - Hoofdwachtwoord wijzigen, sterke wachtwoorden maken met de generator.
 - Uw database delen met uw telefoon en andere pc's via OneDrive, Google Drive, Dropbox, Synology Drive, Nextcloud of een netwerkmap. Wijzigingen van verschillende apparaten worden vanzelf samengevoegd.

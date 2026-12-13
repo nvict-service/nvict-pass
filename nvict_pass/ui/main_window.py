@@ -58,6 +58,7 @@ class MainWindow(QMainWindow):
         self.settings = settings
         self.vault: Vault | None = None
         look.set_look(settings, self._custom_icon)
+        _clear_temp_attachments()  # resten van een afgebroken sessie
         self.current_path: str | None = None
         self.hello_available = False
         self._busy = False
@@ -973,6 +974,16 @@ class MainWindow(QMainWindow):
         dialog = dialogs.BrowserAssociateDialog(self, db_name)
         return dialog.name() if dialog.exec() else None
 
+    def ask_browser_update(self, title: str, username: str) -> bool:
+        """Bevestiging voordat de browser het wachtwoord van een bestaand item vervangt."""
+        self.bring_to_front()
+        who = f"{title} ({username})" if username else title
+        answer = QMessageBox.question(
+            self, T("Wachtwoord bijwerken?", "Update password?"),
+            T(f"De browser wil het wachtwoord van '{who}' vervangen. Het oude wachtwoord blijft in de geschiedenis staan.",
+              f"The browser wants to replace the password of '{who}'. The old password stays in the history."))
+        return answer == QMessageBox.StandardButton.Yes
+
     def ask_passkey_register(self, rp_id: str, username: str, candidates: list) -> str | None:
         """Bevestiging voor een nieuwe passkey. Geeft "" (nieuw item), een item-UUID of None (geannuleerd)."""
         self.bring_to_front()
@@ -1009,7 +1020,7 @@ class MainWindow(QMainWindow):
         return True
 
     def _browser_settings(self):
-        dialog = dialogs.BrowserDialog(self, self.settings, browser_register.other_owner())
+        dialog = dialogs.BrowserDialog(self, self.settings, browser_register.other_owner(), self.vault)
         if not dialog.exec():
             return
         if dialog.enabled():

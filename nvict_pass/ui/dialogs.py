@@ -14,7 +14,8 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDateEdit, QDialog, QDialogButtonBox,
     QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QRadioButton, QSlider, QSpinBox, QTableWidget,
-    QTableWidgetItem, QTextBrowser, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QTableWidgetItem, QTextBrowser, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWhatsThis,
+    QWidget,
 )
 
 import version
@@ -888,11 +889,34 @@ class ChangeMasterDialog(QDialog):
 
 # ------------------------------------------------------------------ instellingen
 
+def _with_info(item, text: str) -> QWidget:
+    """Een onderdeel met rechts een i-symbool; de uitleg verschijnt pas na een klik."""
+    box = QWidget()
+    row = QHBoxLayout(box)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(6)
+    if isinstance(item, QWidget):
+        row.addWidget(item, 0 if isinstance(item, QCheckBox) else 1)
+    else:
+        row.addLayout(item, 1)
+    button = QToolButton()
+    button.setIcon(look.menu_icon("info", 16))
+    button.setAutoRaise(True)
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
+    button.setAccessibleName(T("Uitleg", "Explanation"))
+    button.setAccessibleDescription(text)
+    button.clicked.connect(lambda: QWhatsThis.showText(button.mapToGlobal(button.rect().bottomLeft()), text, button))
+    row.addWidget(button)
+    if isinstance(item, QCheckBox):
+        row.addStretch(1)
+    return box
+
+
 class SettingsDialog(QDialog):
     def __init__(self, parent, settings: Settings, hello_available: bool):
         super().__init__(parent)
         self.setWindowTitle(T("Instellingen", "Settings"))
-        self.setMinimumWidth(480)
+        self.setMinimumWidth(580)
         self.settings = settings
         layout = QVBoxLayout(self)
         layout.addWidget(label(T("Taal en uiterlijk", "Language and appearance"), "section"))
@@ -903,7 +927,9 @@ class SettingsDialog(QDialog):
                            ("nl", "Nederlands"), ("en", "English")):
             self.language.addItem(text, code)
         self.language.setCurrentIndex(max(0, self.language.findData(settings.language)))
-        looks.addRow(T("Taal", "Language"), self.language)
+        looks.addRow(T("Taal", "Language"), _with_info(self.language, T(
+            "Een andere taal wordt na herstarten van NVict Pass volledig toegepast.",
+            "A different language is fully applied after restarting NVict Pass.")))
 
         def combo(options, current):
             box = QComboBox()
@@ -916,7 +942,7 @@ class SettingsDialog(QDialog):
                             ("dark", T("Donker", "Dark")), ("black", T("Echt zwart", "True black"))), settings.theme)
         looks.addRow(T("Thema", "Theme"), self.theme)
 
-        accents = QHBoxLayout()
+        accents = QGridLayout()
         accents.setSpacing(8)
         self.accent = QButtonGroup(self)
         self.accent.setExclusive(True)
@@ -931,19 +957,19 @@ class SettingsDialog(QDialog):
                 f" border-radius: 15px; border: 2px solid transparent; }}"
                 f" QToolButton:checked {{ border: 3px solid {theme.colors()['TEXT']}; }}")
             button.setChecked(code == settings.accent)
+            index = len(self.accent.buttons())
             self.accent.addButton(button)
-            accents.addWidget(button)
+            accents.addWidget(button, index // 6, index % 6)
         if self.accent.checkedButton() is None:
             self.accent.buttons()[0].setChecked(True)
-        accents.addStretch(1)
+        accents.setColumnStretch(6, 1)
         looks.addRow(T("Accentkleur", "Accent colour"), accents)
 
         self.text_size = combo((("small", T("Klein", "Small")), ("normal", T("Normaal", "Normal")),
                                 ("large", T("Groot", "Large")), ("xlarge", T("Extra groot", "Extra large"))), settings.text_size)
         looks.addRow(T("Tekstgrootte", "Text size"), self.text_size)
-        self.density = combo((("compact", T("Compact (meer regels in beeld)", "Compact (more rows on screen)")),
-                              ("normal", T("Normaal", "Normal")),
-                              ("comfortable", T("Ruim (grotere pictogrammen)", "Spacious (larger icons)"))), settings.density)
+        self.density = combo((("compact", T("Compact", "Compact")), ("normal", T("Normaal", "Normal")),
+                              ("comfortable", T("Ruim", "Spacious"))), settings.density)
         looks.addRow(T("Lijst", "List"), self.density)
         self.details = combo((("both", T("Gebruikersnaam en website", "Username and website")),
                               ("username", T("Alleen gebruikersnaam", "Username only")),
@@ -951,23 +977,20 @@ class SettingsDialog(QDialog):
                               ("none", T("Alleen de titel", "Title only"))), settings.list_details)
         looks.addRow(T("Kolommen", "Columns"), self.details)
         self.icon_style = combo((("letter", T("Gekleurd rondje met letter", "Coloured circle with letter")),
-                                 ("keepass", T("Pictogram (kiezen bij Bewerken)", "Icon (choose when editing)"))),
-                                settings.icon_style)
-        looks.addRow(T("Pictogrammen", "Icons"), self.icon_style)
+                                 ("keepass", T("Pictogram", "Icon"))), settings.icon_style)
+        looks.addRow(T("Pictogrammen", "Icons"), _with_info(self.icon_style, T(
+            "Bij 'Pictogram' kies je per item een eenvoudig pictogram in het venster Bewerken.",
+            "With 'Icon' you choose a simple icon per item in the Edit window.")))
         self.favorites_top = QCheckBox(T("Vastgezette items (★) bovenaan", "Pinned items (★) at the top"))
         self.favorites_top.setChecked(settings.favorites_top)
         looks.addRow("", self.favorites_top)
-        self.readable = QCheckBox(T("Wachtwoord leesbaar tonen (gekleurde cijfers en tekens)",
-                                    "Show passwords readably (coloured digits and symbols)"))
+        self.readable = QCheckBox(T("Wachtwoord leesbaar tonen", "Show passwords readably"))
         self.readable.setChecked(settings.readable_passwords)
-        looks.addRow("", self.readable)
+        looks.addRow("", _with_info(self.readable, T(
+            "Cijfers en tekens gekleurd en een vaste letterbreedte, zodat 0/O en l/1 niet te verwarren zijn.",
+            "Digits and symbols coloured and a fixed width, so 0/O and l/1 are not confused.")))
         layout.addLayout(looks)
 
-        layout.addWidget(label(T("Automatische back-up", "Automatic backup"), "section"))
-        layout.addWidget(label(T("Na elke wijziging een kopie van de database in deze map (bijvoorbeeld op de NAS). "
-                                 "Eén bestand per dag, de laatste 10 blijven staan. Openen met hetzelfde hoofdwachtwoord.",
-                                 "After every change a copy of the database in this folder (for example on the NAS). "
-                                 "One file per day, the last 10 are kept. Open with the same master password."), "muted"))
         backup_row = QHBoxLayout()
         self.backup_dir = QLineEdit(settings.auto_backup_dir)
         self.backup_dir.setPlaceholderText(T("Uit", "Off"))
@@ -979,7 +1002,6 @@ class SettingsDialog(QDialog):
         backup_row.addWidget(self.backup_dir, 1)
         backup_row.addWidget(choose)
         backup_row.addWidget(off)
-        layout.addLayout(backup_row)
 
         layout.addWidget(label(T("Beveiliging", "Security"), "section"))
         form = QFormLayout()
@@ -998,39 +1020,50 @@ class SettingsDialog(QDialog):
         self.clipboard.setValue(settings.clipboard_seconds)
         form.addRow(T("Klembord wissen na", "Clear clipboard after"), self.clipboard)
 
-        self.allow_screenshots = QCheckBox(T("Schermafbeeldingen, schermopnames en schermdelen toestaan",
-                                             "Allow screenshots, screen recording and screen sharing"))
-        self.allow_screenshots.setToolTip(T("Uit: de vensters van NVict Pass blijven leeg in schermafbeeldingen, opnames en "
-                                            "bij schermdelen (bijvoorbeeld bij hulp op afstand).",
-                                            "Off: the NVict Pass windows stay blank in screenshots, recordings and when "
-                                            "sharing your screen (for example during remote support)."))
+        self.allow_screenshots = QCheckBox(T("Schermafbeeldingen en schermopnames toestaan",
+                                             "Allow screenshots and screen recording"))
         self.allow_screenshots.setChecked(settings.allow_screenshots)
-        form.addRow("", self.allow_screenshots)
         self.keep_screen_on = QCheckBox(T("Scherm aan houden bij een getoond wachtwoord", "Keep the screen on while a password is shown"))
         self.keep_screen_on.setChecked(settings.keep_screen_on)
-        form.addRow("", self.keep_screen_on)
 
         self.hello_days = QSpinBox()
         self.hello_days.setRange(0, 30)
         self.hello_days.setSuffix(T(" dagen", " days"))
         self.hello_days.setSpecialValueText(T("Nooit (alleen Windows Hello)", "Never (Windows Hello only)"))
-        self.hello_days.setToolTip(T("Op 'Nooit' vraagt NVict Pass het hoofdwachtwoord niet meer zolang Windows Hello werkt. "
-                                     "Het noodblad blijft dan je enige reserve.",
-                                     "With 'Never' NVict Pass no longer asks for the master password while Windows Hello works. "
-                                     "The emergency sheet is then your only backup."))
         self.hello_days.setValue(settings.hello_days)
         self.hello_days.setEnabled(hello_available)
-        form.addRow(T("Hoofdwachtwoord vragen na", "Ask master password after"), self.hello_days)
+        form.addRow(T("Hoofdwachtwoord vragen na", "Ask master password after"), _with_info(self.hello_days, T(
+            "Op 'Nooit' vraagt NVict Pass het hoofdwachtwoord niet meer zolang Windows Hello werkt. "
+            "Het noodblad blijft dan je enige reserve.",
+            "With 'Never' NVict Pass no longer asks for the master password while Windows Hello works. "
+            "The emergency sheet is then your only backup.")))
 
         self.minimize = QCheckBox(T("Vergrendelen bij minimaliseren", "Lock when minimized"))
         self.minimize.setChecked(settings.lock_on_minimize)
         form.addRow("", self.minimize)
-        self.updates = QCheckBox(T("Controleren op updates (websiteversie)", "Check for updates (website version)"))
-        self.updates.setChecked(settings.check_updates)
-        form.addRow("", self.updates)
+        form.addRow("", _with_info(self.allow_screenshots, T(
+            "Uit: de vensters van NVict Pass blijven leeg in schermafbeeldingen, opnames en bij schermdelen "
+            "(bijvoorbeeld bij hulp op afstand).",
+            "Off: the NVict Pass windows stay blank in screenshots, recordings and when sharing your screen "
+            "(for example during remote support).")))
+        form.addRow("", _with_info(self.keep_screen_on, T(
+            "Handig om een wachtwoord over te typen op een ander apparaat.",
+            "Handy for typing a password on another device.")))
         layout.addLayout(form)
-        layout.addWidget(label(T("Een andere taal wordt na herstarten van NVict Pass volledig toegepast.",
-                                 "A different language is fully applied after restarting NVict Pass."), "muted"))
+
+        layout.addWidget(label(T("Back-up en updates", "Backup and updates"), "section"))
+        extra = QFormLayout()
+        extra.addRow(T("Automatische back-up", "Automatic backup"), _with_info(backup_row, T(
+            "Na elke wijziging een kopie van de database in deze map (bijvoorbeeld op de NAS). "
+            "Eén bestand per dag, de laatste 10 blijven staan. Openen met hetzelfde hoofdwachtwoord.",
+            "After every change a copy of the database in this folder (for example on the NAS). "
+            "One file per day, the last 10 are kept. Open with the same master password.")))
+        self.updates = QCheckBox(T("Controleren op updates", "Check for updates"))
+        self.updates.setChecked(settings.check_updates)
+        extra.addRow("", _with_info(self.updates, T(
+            "Geldt voor de versie van de website. De versie uit de Microsoft Store wordt door de Store bijgewerkt.",
+            "Applies to the website version. The Microsoft Store version is updated by the Store.")))
+        layout.addLayout(extra)
         layout.addWidget(_buttons(self, T("Opslaan", "Save")))
 
     def _choose_backup_dir(self):
@@ -1074,8 +1107,9 @@ EDGE_STORE = "https://microsoftedge.microsoft.com/addons/detail/keepassxcbrowser
 class BrowserDialog(QDialog):
     """Browserkoppeling aan/uit en de gekoppelde browsers."""
 
-    def __init__(self, parent, settings: Settings, other_owner: str | None):
+    def __init__(self, parent, settings: Settings, other_owner: str | None, vault=None):
         super().__init__(parent)
+        self._vault = vault if vault is not None and not vault.locked else None
         self.setWindowTitle(T("Browserkoppeling", "Browser integration"))
         self.setMinimumWidth(560)
         self.settings = settings
@@ -1123,13 +1157,13 @@ class BrowserDialog(QDialog):
         layout.addWidget(label(T("Gekoppelde browsers", "Connected browsers"), "section"))
         self.list = QListWidget()
         self.list.setMaximumHeight(140)
-        for db_hash, keys in settings.browser_keys.items():
-            for name in keys:
-                item = QListWidgetItem(name)
-                item.setData(Qt.ItemDataRole.UserRole, (db_hash, name))
-                self.list.addItem(item)
+        for name in (self._vault.browser_keys() if self._vault else {}):
+            item = QListWidgetItem(name)
+            item.setData(Qt.ItemDataRole.UserRole, name)
+            self.list.addItem(item)
         if not self.list.count():
-            self.list.addItem(T("(nog geen)", "(none yet)"))
+            self.list.addItem(T("(nog geen)", "(none yet)") if self._vault
+                              else T("(open eerst de database)", "(open the database first)"))
             self.list.setEnabled(False)
         layout.addWidget(self.list)
         remove = QPushButton(T("Koppeling verwijderen", "Remove connection"))
@@ -1142,16 +1176,11 @@ class BrowserDialog(QDialog):
         data = item.data(Qt.ItemDataRole.UserRole) if item else None
         if not data:
             return
-        db_hash, name = data
-        keys = dict(self.settings.browser_keys.get(db_hash, {}))
-        keys.pop(name, None)
-        browser_keys = dict(self.settings.browser_keys)
-        if keys:
-            browser_keys[db_hash] = keys
-        else:
-            browser_keys.pop(db_hash, None)
-        self.settings.browser_keys = browser_keys
-        self.settings.save()
+        try:
+            self._vault.set_browser_key(data, None)
+        except Exception as exc:
+            QMessageBox.warning(self, "NVict Pass", str(exc))
+            return
         self.list.takeItem(self.list.row(item))
 
     def enabled(self) -> bool:

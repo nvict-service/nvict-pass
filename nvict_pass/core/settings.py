@@ -42,7 +42,7 @@ class Settings:
     hello_days_last: int = 7     # om terug te zetten als "nooit" weer uit gaat
     browser_integration: bool = False  # koppeling met de browserextensie KeePassXC-Browser
     #: gekoppelde browsers per database: {databasehash: {naam: publieke id-sleutel}} (geen geheimen)
-    browser_keys: dict = field(default_factory=dict)
+    browser_keys: dict = field(default_factory=dict)  # alleen nog om oude koppelingen naar de database te verhuizen
     current_group: str = ""      # laatst geopende groep (per sessie, niet per database)
     lock_on_minimize: bool = False
     check_updates: bool = True

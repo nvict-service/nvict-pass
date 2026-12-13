@@ -14,6 +14,8 @@ class PassApp : Application() {
         super.onCreate()
         val prefs = Prefs(this)
         Look.init(prefs)
+        // Tijdelijke kopieën van bijlagen die na een afgebroken sessie zijn blijven staan
+        Session.clearAttachmentCache(this)
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) = Session.foregrounded()
             override fun onStop(owner: LifecycleOwner) = Session.backgrounded(this@PassApp, prefs.autolockMinutes)

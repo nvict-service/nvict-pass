@@ -43,31 +43,31 @@ def test_words_same_on_android():
 def test_extra_icon_stored_with_keepass_fallback(tmp_path):
     v, path = _new(tmp_path)
     cart = icons.index_of("shopping_cart")
-    uid = v.add("Winkel", "neil", "x", "", icon=cart)
+    uid = v.add("Winkel", "jan", "x", "", icon=cart)
     assert v.get(uid).icon == cart
     other = Vault.open(path, composite_key(PW))
     assert other.get(uid).icon == cart
     from pykeepass import PyKeePass
     kp = PyKeePass(str(path), password=PW)
     assert kp.entries[0].icon == str(icons.ICONS[cart][1])   # andere programma's zien het KeePass-pictogram
-    v.update(uid, "Winkel", "neil", "x", "", icon=37)
+    v.update(uid, "Winkel", "jan", "x", "", icon=37)
     assert v.get(uid).icon == 37
 
 
 def test_favorite_tags_expiry_travel(tmp_path):
     v, path = _new(tmp_path)
-    uid = v.add("Bank", "neil", "x", "https://bank.nl", tags=["Werk", "bank", "werk"])
+    uid = v.add("Bank", "jan", "x", "https://bank.nl", tags=["Werk", "bank", "werk"])
     assert v.get(uid).tags == ["Werk", "bank"]
     phone = Vault.open(path, composite_key(PW))
     time.sleep(1.1)
     v.set_favorite(uid, True)
     when = datetime(2027, 3, 1, 12, 0, tzinfo=timezone.utc)
-    v.update(uid, "Bank", "neil", "x", "https://bank.nl", tags=["privé"], expires=when)
+    v.update(uid, "Bank", "jan", "x", "https://bank.nl", tags=["privé"], expires=when)
     phone.refresh()
     got = phone.get(uid)
     assert got.favorite and got.tags == ["privé"] and got.expires == when
     assert v.tags() == ["privé"]
-    v.update(uid, "Bank", "neil", "x", "https://bank.nl", expires=None)
+    v.update(uid, "Bank", "jan", "x", "https://bank.nl", expires=None)
     assert v.get(uid).expires is None
 
 
@@ -126,17 +126,17 @@ def test_health():
 
 
 @pytest.mark.parametrize("text,source,first", [
-    ("name,url,username,password,note\nBank,https://bank.nl,neil,geheim,hoi\n", "Chrome / Edge",
-     ("Bank", "neil", "geheim", "https://bank.nl", "hoi", "")),
+    ("name,url,username,password,note\nBank,https://bank.nl,jan,geheim,hoi\n", "Chrome / Edge",
+     ("Bank", "jan", "geheim", "https://bank.nl", "hoi", "")),
     ("url,username,password,httpRealm,formActionOrigin,guid,timeCreated,timeLastUsed,timePasswordChanged\n"
-     "https://www.mail.nl,neil,pw,,https://www.mail.nl,{1},1,1,1\n", "Firefox",
-     ("mail.nl", "neil", "pw", "https://www.mail.nl", "", "")),
+     "https://www.mail.nl,jan,pw,,https://www.mail.nl,{1},1,1,1\n", "Firefox",
+     ("mail.nl", "jan", "pw", "https://www.mail.nl", "", "")),
     ("folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n"
-     "Werk,1,login,Portal,,,0,https://portal.nl,neil,pw,\nWerk,,card,Kaart,,,0,,,,\n", "Bitwarden",
-     ("Portal", "neil", "pw", "https://portal.nl", "", "Werk")),
+     "Werk,1,login,Portal,,,0,https://portal.nl,jan,pw,\nWerk,,card,Kaart,,,0,,,,\n", "Bitwarden",
+     ("Portal", "jan", "pw", "https://portal.nl", "", "Werk")),
     ('"Group","Title","Username","Password","URL","Notes","TOTP","Icon","Last Modified","Created"\n'
-     '"Root/Werk/Klant","Mail","neil","pw","https://m.nl","","","0","",""\n', "KeePassXC",
-     ("Mail", "neil", "pw", "https://m.nl", "", "Werk/Klant")),
+     '"Root/Werk/Klant","Mail","jan","pw","https://m.nl","","","0","",""\n', "KeePassXC",
+     ("Mail", "jan", "pw", "https://m.nl", "", "Werk/Klant")),
     ("Titel;Gebruikersnaam;Wachtwoord;Website\nRouter;admin;pw;http://192.168.1.1\n", "CSV",
      ("Router", "admin", "pw", "http://192.168.1.1", "", "")),
 ])
@@ -154,10 +154,10 @@ def test_parse_csv_unknown():
 
 def test_import_and_export_roundtrip(tmp_path):
     v, _ = _new(tmp_path)
-    v.add("Bestaat", "neil", "pw", "https://a.nl")
+    v.add("Bestaat", "jan", "pw", "https://a.nl")
     records = transfer.parse_csv(
         "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n"
-        "Werk,1,login,Portal,,,0,https://portal.nl,neil,pw2,\n,,login,Bestaat,,,0,https://a.nl,neil,pw,\n").records
+        "Werk,1,login,Portal,,,0,https://portal.nl,jan,pw2,\n,,login,Bestaat,,,0,https://a.nl,jan,pw,\n").records
     added, skipped = v.import_records(records, "Geïmporteerd")
     assert (added, skipped) == (1, 1)
     portal = next(e for e in v.entries() if e.title == "Portal")

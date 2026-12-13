@@ -119,6 +119,11 @@ class FakeWindow:
     def ask_browser_association(self, _name):
         return self.answer
 
+    def ask_browser_update(self, _title, _username):
+        return self.update_answer
+
+    update_answer = True
+
     def run_for_browser(self, fn, *args, on_done=None, on_error=None):
         try:
             result = fn(*args)
@@ -143,8 +148,8 @@ def bridge_setup(tmp_path):
     path = tmp_path / "Wachtwoorden.kdbx"
     vault = Vault.create(path, composite_key(PW), "Test")
     werk = vault.add_group(None, "Werk")
-    vault.add("Bank", "neil", "geheim1", "https://www.mijnbank.nl/login")
-    vault.add("Portaal", "neil@nvict.nl", "geheim2", "portaal.example.com", group=werk,
+    vault.add("Bank", "piet", "geheim1", "https://www.mijnbank.nl/login")
+    vault.add("Portaal", "jan@nvict.nl", "geheim2", "portaal.example.com", group=werk,
               fields=[CustomField("PIN", "1234", True)])
     vault.add("App", "x", "y", "androidapp://com.voorbeeld")
     window = FakeWindow(vault, Settings())
@@ -175,7 +180,7 @@ def test_associate_then_get_logins(bridge_setup):
 
     keys = [{"id": "Chrome", "key": "ID1"}]
     kind, result = _call(bridge, "get-logins", {"url": "https://login.mijnbank.nl/sso", "keys": keys})
-    assert kind == "ok" and [e["login"] for e in result["entries"]] == ["neil"]
+    assert kind == "ok" and [e["login"] for e in result["entries"]] == ["piet"]
     kind, result = _call(bridge, "get-logins", {"url": "https://portaal.example.com/", "keys": keys})
     assert result["entries"][0]["group"] == "Werk" and len(result["entries"][0]["uuid"]) == 32
     assert _call(bridge, "get-logins", {"url": "https://ander.nl", "keys": keys}) == ("error", protocol.ERR_NO_LOGINS)
@@ -203,6 +208,12 @@ def test_set_login_creates_and_updates(bridge_setup, tmp_path):
     kind, _ = _call(bridge, "set-login", {"id": "Chrome", "login": "jan", "password": "nog-nieuwer",
                                           "url": "https://shop.voorbeeld.nl", "uuid": shop.uuid.replace("-", "")})
     assert kind == "ok"
+    assert Vault.open(tmp_path / "Wachtwoorden.kdbx", composite_key(PW)).get(shop.uuid).password == "nog-nieuwer"
+    # Zonder bevestiging in NVict Pass wordt een bestaand wachtwoord niet vervangen
+    window.update_answer = False
+    kind, code = _call(bridge, "set-login", {"id": "Chrome", "login": "jan", "password": "gekaapt",
+                                             "url": "https://shop.voorbeeld.nl", "uuid": shop.uuid.replace("-", "")})[:2]
+    assert kind == "error"
     assert Vault.open(tmp_path / "Wachtwoorden.kdbx", composite_key(PW)).get(shop.uuid).password == "nog-nieuwer"
 
 
@@ -250,3 +261,19 @@ def test_host_reaches_window_over_local_connection(bridge_setup):
     thread.join(2)
     server.stop()
     assert "hash" in result.get("ok", {}), result
+
+
+def test_association_lives_in_the_database(bridge_setup, tmp_path):
+    _app, window, bridge = bridge_setup
+    _call(bridge, "associate", {"key": "ck", "idKey": "ID1"})
+    assert window.settings.browser_keys == {}
+    reopened = Vault.open(tmp_path / "Wachtwoorden.kdbx", composite_key(PW))
+    assert reopened.browser_keys() == {"Chrome": "ID1"}
+    # Een koppeling uit een eerdere versie (instellingenbestand) verhuist naar de database
+    from nvict_pass.browser.server import database_hash
+    window.settings.browser_keys = {database_hash(window.vault.root_uuid): {"Edge": "ID2"}}
+    assert _call(bridge, "test-associate", {"id": "Edge", "key": "ID2"})[0] == "ok"
+    assert window.settings.browser_keys == {}
+    assert window.vault.browser_keys() == {"Chrome": "ID1", "Edge": "ID2"}
+    window.vault.set_browser_key("Edge", None)
+    assert _call(bridge, "test-associate", {"id": "Edge", "key": "ID2"})[0] == "error"

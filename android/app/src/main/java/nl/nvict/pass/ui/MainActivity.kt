@@ -80,8 +80,9 @@ class MainActivity : FragmentActivity() {
         val seconds = viewModel.prefs.clipboardSeconds
         if (seconds > 0) {
             handler.postDelayed({
-                val current = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
-                if (current == text) {
+                // Op de achtergrond mag een app het klembord niet lezen (Android 10+): dan toch wissen
+                val current = try { clipboard.primaryClip?.getItemAt(0)?.text?.toString() } catch (_: Exception) { null }
+                if (current == null || current == text) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) clipboard.clearPrimaryClip()
                     else clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
                 }

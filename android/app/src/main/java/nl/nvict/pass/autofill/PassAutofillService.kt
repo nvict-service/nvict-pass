@@ -16,6 +16,7 @@ import android.service.autofill.SaveRequest
 import android.view.autofill.AutofillValue
 import android.widget.RemoteViews
 import nl.nvict.pass.R
+import nl.nvict.pass.data.Browsers
 import nl.nvict.pass.data.EntryItem
 import nl.nvict.pass.data.Session
 import nl.nvict.pass.data.T
@@ -30,7 +31,7 @@ class PassAutofillService : AutofillService() {
 
     override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
         val structures = request.fillContexts.map { it.structure }
-        val form = try { FormParser.parse(structures) } catch (_: Exception) { null }
+        val form = (try { FormParser.parse(structures) } catch (_: Exception) { null })?.let(::trusted)
         if (form == null || form.isEmpty || form.packageName == packageName) {
             callback.onSuccess(null)
             return
@@ -38,7 +39,9 @@ class PassAutofillService : AutofillService() {
         val response = FillResponse.Builder()
         val vault = Session.vault
         if (vault != null) {
-            val matches = try { Matcher.find(vault.entries(), form) } catch (_: Exception) { emptyList() }
+            // Op een onversleutelde pagina (http) staat er niets direct klaar; kiezen kan nog wel via NVict Pass
+            val matches = if (form.insecure) emptyList()
+            else try { Matcher.find(vault.entries(), form) } catch (_: Exception) { emptyList() }
             matches.take(MAX_DIRECT).forEach { entry -> response.addDataset(dataset(this, form, entry)) }
             response.addDataset(authDataset(form, AutofillActivity.MODE_PICK,
                 T("Zoeken in NVict Pass…", "Search in NVict Pass…"), vault.name))
@@ -62,7 +65,7 @@ class PassAutofillService : AutofillService() {
     }
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
-        val form = try { FormParser.parse(request.fillContexts.map { it.structure }) } catch (_: Exception) { null }
+        val form = (try { FormParser.parse(request.fillContexts.map { it.structure }) } catch (_: Exception) { null })?.let(::trusted)
         val password = form?.password
         if (form == null || password.isNullOrEmpty()) {
             callback.onSuccess()
@@ -85,6 +88,11 @@ class PassAutofillService : AutofillService() {
             callback.onSuccess()
         }
     }
+
+    /** Het webadres telt alleen als een vertrouwde browser het meldt; bij elke andere app telt de app zelf. */
+    private fun trusted(form: LoginForm): LoginForm =
+        if (form.webDomain == null || Browsers.isTrusted(this, form.packageName)) form
+        else form.copy(webDomain = null, insecure = false)
 
     /** Regel die eerst NVict Pass opent (ontgrendelen en/of een item kiezen). */
     private fun authDataset(form: LoginForm, mode: String, title: String, subtitle: String): Dataset {

@@ -332,6 +332,25 @@ class Vault:
     def locked(self) -> bool:
         return self._kp is None
 
+    # --- browserkoppelingen -------------------------------------------------
+
+    def browser_keys(self) -> dict[str, str]:
+        """Gekoppelde browsers (naam → sleutel). Staan zoals bij KeePassXC versleuteld in de database zelf
+        (Meta/CustomData "KPXC_BROWSER_<naam>"), niet in een instellingenbestand dat andere programma's kunnen lezen."""
+        out: dict[str, str] = {}
+        data = self._kp.tree.getroot().find("Meta/CustomData")
+        if data is not None:
+            for item in data.findall("Item"):
+                key = item.findtext("Key") or ""
+                if key.startswith(BROWSER_PREFIX):
+                    out[key[len(BROWSER_PREFIX):]] = item.findtext("Value") or ""
+        return out
+
+    def set_browser_key(self, name: str, key: str | None) -> None:
+        """Browserkoppeling opslaan of (met None) weghalen."""
+        _set_custom_data(self._kp.tree.getroot().find("Meta"), BROWSER_PREFIX + name, key)
+        self.save()
+
     # --- lezen -------------------------------------------------------------
 
     def _bin(self):
@@ -1001,6 +1020,7 @@ def _move(kp: PyKeePass, element, target_group_element) -> None:
 
 
 FAVORITE = "NVictPass.Favorite"
+BROWSER_PREFIX = "KPXC_BROWSER_"
 GROUP_COLOR = "NVictPass.Color"
 
 

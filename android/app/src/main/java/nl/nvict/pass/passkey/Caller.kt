@@ -30,7 +30,7 @@ class Caller(
     val isBrowser: Boolean get() = webHost != null
 
     companion object {
-        private val LISTS = listOf("passkeys_privileged_apps_google.json", "passkeys_privileged_apps_community.json")
+        private val LISTS = nl.nvict.pass.data.Browsers.LISTS
         @Volatile private var lists: List<String>? = null
 
         private fun lists(context: Context): List<String> = lists ?: LISTS.mapNotNull { name ->

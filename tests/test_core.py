@@ -39,12 +39,12 @@ def _new(tmp_path, keyfile_bytes=None, name="Test"):
 
 def test_create_and_reopen(tmp_path):
     vault, path = _new(tmp_path)
-    uid = vault.add("Bank", "neil", "geheim123", "https://bank.example")
+    uid = vault.add("Bank", "jan", "geheim123", "https://bank.example")
     reopened = Vault.open(path, composite_key(PW))
     [entry] = reopened.entries()
     assert entry.uuid == uid
     assert (entry.title, entry.username, entry.password, entry.url) == (
-        "Bank", "neil", "geheim123", "https://bank.example")
+        "Bank", "jan", "geheim123", "https://bank.example")
     assert reopened.name == "Test"
 
 
@@ -177,7 +177,7 @@ def test_merge_with_keepassxc_style_groups(tmp_path):
     pc, path = _new(tmp_path)
     kp = PyKeePass(str(path), password=PW)
     group = kp.add_group(kp.root_group, "Werk")
-    kp.add_entry(group, "Intranet", "neil", "pw")
+    kp.add_entry(group, "Intranet", "jan", "pw")
     kp.save()
     pc.add("Thuis", "", "", "")  # pc wist nog niet van de submap: samenvoegen
     final = PyKeePass(str(path), password=PW)
@@ -189,7 +189,7 @@ def test_groups_fields_and_attachments(tmp_path):
     pc, path = _new(tmp_path)
     werk = pc.add_group(None, "Werk")
     klanten = pc.add_group(werk, "Klanten")
-    uid = pc.add("Portaal", "neil", "pw", "https://portaal.example", notes="regel 1",
+    uid = pc.add("Portaal", "jan", "pw", "https://portaal.example", notes="regel 1",
                  fields=[CustomField("Klantnummer", "123"), CustomField("PIN", "0000", True)], group=klanten)
     pc.add_attachment(uid, "contract.pdf", b"%PDF-test")
     again = Vault.open(path, composite_key(PW))
@@ -202,7 +202,7 @@ def test_groups_fields_and_attachments(tmp_path):
     paths = [g.path for g in again.groups()]
     assert paths == ["", "Werk", "Werk / Klanten"]
     # Velden wijzigen en verplaatsen naar Werk
-    again.update(uid, "Portaal", "neil", "pw", "https://portaal.example", "regel 1",
+    again.update(uid, "Portaal", "jan", "pw", "https://portaal.example", "regel 1",
                  [CustomField("Klantnummer", "456")], group=werk)
     final = Vault.open(path, composite_key(PW)).get(uid)
     assert final.group_path == "Werk"
@@ -213,7 +213,7 @@ def test_groups_fields_and_attachments(tmp_path):
 def test_recycle_bin_delete_restore_purge(tmp_path):
     pc, path = _new(tmp_path)
     werk = pc.add_group(None, "Werk")
-    bank = pc.add("Bank", "neil", "pw", "", group=werk)
+    bank = pc.add("Bank", "jan", "pw", "", group=werk)
     sub = pc.add_group(werk, "Klanten")
     pc.add("Klant A", "", "", "", group=sub)
     pc.delete(bank)
@@ -267,7 +267,7 @@ def test_opens_keepass_database_with_nested_groups(tmp_path):
     kp = PyKeePass(str(path), password=PW)
     a = kp.add_group(kp.root_group, "Privé")
     b = kp.add_group(a, "Bank")
-    e = kp.add_entry(b, "ING", "neil", "pw")
+    e = kp.add_entry(b, "ING", "jan", "pw")
     e.set_custom_property("Rekening", "NL00TEST0123456789")
     e.set_custom_property("Pincode", "1234", protect=True)
     bid = kp.add_binary(b"hallo", compressed=True)
@@ -323,7 +323,7 @@ def test_icons_standard_and_custom(tmp_path):
     import uuid as u
     from lxml import etree
     v, _path = _new(tmp_path)
-    uid = v.add("Bank", "neil", "pw", "https://bank.nl", icon=37)
+    uid = v.add("Bank", "jan", "pw", "https://bank.nl", icon=37)
     assert v.get(uid).icon == 37 and v.get(uid).custom_icon == ""
     # eigen pictogram zoals KeePass het opslaat
     png = b"\x89PNG\r\n\x1a\nnep"

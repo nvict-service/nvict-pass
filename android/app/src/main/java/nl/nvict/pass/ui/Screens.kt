@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -134,7 +135,10 @@ fun App(vm: MainViewModel, onCopy: (String, String) -> Int) {
                 Screen.Start -> StartScreen(vm, state)
                 is Screen.Unlock -> UnlockScreen(vm, state, screen.uri)
                 Screen.Create -> CreateScreen(vm, state)
-                Screen.Entries -> EntriesScreen(vm, state, onCopy)
+                Screen.Entries -> {
+                    EntriesScreen(vm, state, onCopy)
+                    AutofillOffer(vm.prefs)
+                }
                 is Screen.Detail -> DetailScreen(vm, state, screen.uuid, onCopy)
                 is Screen.Edit -> EditScreen(vm, state, screen.uuid)
                 Screen.Settings -> SettingsScreen(vm, state)
@@ -676,6 +680,41 @@ private fun SettingsScreen(vm: MainViewModel, state: UiState) {
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            SectionTitle(T("Inloggegevens invullen", "Fill in login details"),
+                T("NVict Pass vult inlogvelden in apps en browsers in en biedt aan nieuwe inloggegevens op te slaan. " +
+                    "Zet daarvoor NVict Pass aan als invuldienst van Android.\n\n" +
+                    "In Chrome ook: Chrome › Instellingen › Automatisch invullen-services › Automatisch invullen via een andere service.",
+                    "NVict Pass fills login fields in apps and browsers and offers to save new login details. " +
+                        "To do so, turn on NVict Pass as the Android autofill service.\n\n" +
+                        "In Chrome also: Chrome › Settings › Autofill services › Autofill using another service."))
+            if (autofillOn) {
+                Text(T("✓ Invuldienst ingeschakeld", "✓ Autofill service enabled"), color = NVictColors.Success, fontWeight = FontWeight.SemiBold)
+            } else {
+                Button(onClick = { AutofillSetup.request(context) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(T("Invuldienst inschakelen", "Turn on autofill service"))
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                if (android.os.Build.VERSION.SDK_INT >= 34) {
+                    OutlinedButton(onClick = { PasskeySetup.open(context) }, modifier = Modifier.weight(1f)) {
+                        Text(T("NVict Pass kiezen voor passkeys", "Choose NVict Pass for passkeys"))
+                    }
+                } else {
+                    Text(T("Passkeys: vanaf Android 14", "Passkeys: Android 14 and newer"), modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                InfoButton(T("Passkeys", "Passkeys"),
+                    T("Met een passkey log je in zonder wachtwoord. NVict Pass bewaart passkeys versleuteld in je kluis, " +
+                        "op dezelfde manier als KeePassXC, zodat ze ook op je pc werken.\n\n" +
+                        "Zet in het scherm dat opent NVict Pass aan bij 'Wachtwoorden, toegangssleutels en accounts'. " +
+                        "Dit kan vanaf Android 14.",
+                        "With a passkey you sign in without a password. NVict Pass stores passkeys encrypted in your vault, " +
+                            "the same way as KeePassXC, so they also work on your PC.\n\n" +
+                            "In the screen that opens, turn on NVict Pass under 'Passwords, passkeys and accounts'. " +
+                            "This needs Android 14 or newer."))
+            }
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SectionTitle(T("Beveiliging", "Security"))
             Text(T("Vergrendelen na ", "Lock after ") +
                 (if (autolock == 0) T("direct", "immediately") else "$autolock min") +
@@ -683,97 +722,42 @@ private fun SettingsScreen(vm: MainViewModel, state: UiState) {
             Slider(autolock.toFloat(), { autolock = it.toInt(); vm.prefs.autolockMinutes = autolock }, valueRange = 0f..30f, steps = 29)
             Text(T("Klembord wissen na ", "Clear clipboard after ") + "$clipboard s")
             Slider(clipboard.toFloat(), { clipboard = it.toInt(); vm.prefs.clipboardSeconds = clipboard }, valueRange = 10f..120f)
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.weight(1f)) {
-                    Text(T("Nooit om het hoofdwachtwoord vragen", "Never ask for the master password"))
-                    Text(T("Alleen nog je vingerafdruk. Het noodblad blijft je enige reserve: bewaar het goed.",
-                        "Only your fingerprint. The emergency sheet remains your only backup: keep it safe."),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SettingSwitch(T("Nooit om het hoofdwachtwoord vragen", "Never ask for the master password"), days == 0,
+                T("Je ontgrendelt dan alleen nog met je vingerafdruk. Het noodblad blijft je enige reserve: bewaar het goed.",
+                    "You then only unlock with your fingerprint. The emergency sheet remains your only backup: keep it safe.")) { never ->
+                if (never) {
+                    if (days > 0) vm.prefs.biometricDaysLast = days
+                    days = 0
+                } else {
+                    days = vm.prefs.biometricDaysLast.coerceIn(1, 30)
                 }
-                Switch(checked = days == 0, onCheckedChange = { never ->
-                    if (never) {
-                        if (days > 0) vm.prefs.biometricDaysLast = days
-                        days = 0
-                    } else {
-                        days = vm.prefs.biometricDaysLast.coerceIn(1, 30)
-                    }
-                    vm.prefs.biometricDays = days
-                })
-            }
-            val look by Look.state.collectAsState()
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.weight(1f)) {
-                    Text(T("Schermafbeeldingen en schermopnames toestaan", "Allow screenshots and screen recording"))
-                    Text(T("Uit: niemand kan het scherm van NVict Pass vastleggen, ook geen andere apps, en in de lijst met recente apps blijft het leeg.",
-                        "Off: nobody can capture the NVict Pass screen, not even other apps, and it stays blank in the recent apps list."),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Switch(checked = look.allowScreenshots, onCheckedChange = { allow -> Look.update { copy(allowScreenshots = allow) } })
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.weight(1f)) {
-                    Text(T("Scherm aan houden bij een getoond wachtwoord", "Keep the screen on while a password is shown"))
-                    Text(T("Handig om een wachtwoord over te typen op een ander apparaat.",
-                        "Handy for typing a password on another device."),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Switch(checked = look.keepScreenOn, onCheckedChange = { on -> Look.update { copy(keepScreenOn = on) } })
+                vm.prefs.biometricDays = days
             }
             if (days > 0) {
                 Text(T("Hoofdwachtwoord vragen na ", "Ask master password after ") + days + T(" dagen", " days"))
                 Slider(days.toFloat(), { days = it.toInt().coerceAtLeast(1); vm.prefs.biometricDays = days },
                     valueRange = 1f..30f, steps = 28)
             }
-
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            SectionTitle(T("Inloggegevens invullen", "Fill in login details"))
-            Text(
-                if (autofillOn) T("NVict Pass vult inlogvelden in apps en browsers in, en biedt aan nieuwe inloggegevens op te slaan.",
-                    "NVict Pass fills login fields in apps and browsers, and offers to save new login details.")
-                else T("Zet NVict Pass aan als invuldienst om inlogvelden in apps en browsers automatisch in te vullen en nieuwe inloggegevens op te slaan.",
-                    "Turn on NVict Pass as autofill service to fill login fields in apps and browsers and to save new login details."),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (autofillOn) {
-                Text(T("✓ Ingeschakeld", "✓ Enabled"), color = NVictColors.Success, fontWeight = FontWeight.SemiBold)
-            } else {
-                Button(onClick = { AutofillSetup.request(context) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(T("Invuldienst inschakelen", "Turn on autofill service"))
-                }
+            val look by Look.state.collectAsState()
+            SettingSwitch(T("Schermafbeeldingen en schermopnames toestaan", "Allow screenshots and screen recording"), look.allowScreenshots,
+                T("Uit: niemand kan het scherm van NVict Pass vastleggen, ook geen andere apps, en in de lijst met recente apps blijft het leeg.",
+                    "Off: nobody can capture the NVict Pass screen, not even other apps, and it stays blank in the recent apps list.")) { allow ->
+                Look.update { copy(allowScreenshots = allow) }
             }
-            Text(T("In Chrome ook: Chrome › Instellingen › Automatisch invullen-services › Automatisch invullen via een andere service.",
-                "In Chrome also: Chrome › Settings › Autofill services › Autofill using another service."),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            SectionTitle(T("Passkeys", "Passkeys"))
-            Text(T("Met een passkey log je in zonder wachtwoord. NVict Pass bewaart passkeys versleuteld in je kluis, " +
-                "op dezelfde manier als KeePassXC, zodat ze ook op je pc werken.",
-                "With a passkey you sign in without a password. NVict Pass stores passkeys encrypted in your vault, " +
-                    "the same way as KeePassXC, so they also work on your PC."),
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (android.os.Build.VERSION.SDK_INT >= 34) {
-                OutlinedButton(onClick = { PasskeySetup.open(context) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(T("NVict Pass kiezen voor passkeys", "Choose NVict Pass for passkeys"))
-                }
-                Text(T("Zet in het scherm dat opent NVict Pass aan bij 'Wachtwoorden, toegangssleutels en accounts'.",
-                    "In the screen that opens, turn on NVict Pass under 'Passwords, passkeys and accounts'."),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else {
-                Text(T("Passkeys in NVict Pass hebben Android 14 of nieuwer nodig.", "Passkeys in NVict Pass need Android 14 or newer."),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SettingSwitch(T("Scherm aan houden bij een getoond wachtwoord", "Keep the screen on while a password is shown"), look.keepScreenOn,
+                T("Handig om een wachtwoord over te typen op een ander apparaat.", "Handy for typing a password on another device.")) { on ->
+                Look.update { copy(keepScreenOn = on) }
             }
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             AppearanceSection()
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            SectionTitle(T("Automatische back-up", "Automatic backup"))
-            Text(T("Na elke wijziging een kopie van de database in een map naar keuze (bijvoorbeeld in de app van je NAS of cloud). " +
-                "Eén bestand per dag, de laatste 10 blijven staan. Openen met hetzelfde hoofdwachtwoord.",
-                "After every change a copy of the database in a folder of your choice (for example in your NAS or cloud app). " +
-                "One file per day, the last 10 are kept. Open with the same master password."),
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            SectionTitle(T("Automatische back-up", "Automatic backup"),
+                T("Na elke wijziging een kopie van de database in een map naar keuze (bijvoorbeeld in de app van je NAS of cloud). " +
+                    "Eén bestand per dag, de laatste 10 blijven staan. Openen met hetzelfde hoofdwachtwoord.",
+                    "After every change a copy of the database in a folder of your choice (for example in your NAS or cloud app). " +
+                        "One file per day, the last 10 are kept. Open with the same master password."))
             if (backupFolder.isNotEmpty()) {
                 val at = vm.prefs.autoBackupAt
                 val err = vm.prefs.autoBackupError
@@ -820,9 +804,7 @@ private fun SettingsScreen(vm: MainViewModel, state: UiState) {
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Text("NVict Pass ${nl.nvict.pass.BuildConfig.VERSION_NAME}", fontWeight = FontWeight.SemiBold)
-            Text(T("Open source (GPL-3.0). KeePass-formaat (KDBX 4). www.nvict.nl",
-                "Open source (GPL-3.0). KeePass format (KDBX 4). www.nvict.nl"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Open source (GPL-3.0) · www.nvict.nl", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row {
                 TextButton(onClick = { openUrl(context, LEGAL_URL + "privacy.html") }) {
                     Text(T("Privacyverklaring", "Privacy statement"))
@@ -850,9 +832,62 @@ private fun SettingsScreen(vm: MainViewModel, state: UiState) {
 private const val LEGAL_URL = "https://www.nvict.nl/software/NVict_Pass/"
 
 @Composable
-internal fun SectionTitle(text: String) {
-    Text(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
-        fontWeight = FontWeight.SemiBold)
+internal fun SectionTitle(text: String, info: String = "") {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold)
+        if (info.isNotEmpty()) InfoButton(text, info)
+    }
+}
+
+/** Uitleg achter een i-symbool: pas zichtbaar na een tik. */
+@Composable
+internal fun InfoButton(title: String, text: String) {
+    var open by remember { mutableStateOf(false) }
+    IconButton(onClick = { open = true }, modifier = Modifier.size(36.dp)) {
+        Icon(Icons.Outlined.Info, T("Uitleg", "Explanation"), tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp))
+    }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(title) },
+            text = { Text(text) },
+            confirmButton = { TextButton(onClick = { open = false }) { Text(T("Sluiten", "Close")) } },
+        )
+    }
+}
+
+/** Schakelaar met de uitleg achter een i-symbool. */
+@Composable
+internal fun SettingSwitch(title: String, checked: Boolean, info: String = "", onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, modifier = Modifier.weight(1f))
+        if (info.isNotEmpty()) InfoButton(title, info)
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/** Eén keer na de installatie: aanbieden om de invuldienst aan te zetten. */
+@Composable
+private fun AutofillOffer(prefs: nl.nvict.pass.data.Prefs) {
+    val context = LocalContext.current
+    var show by remember { mutableStateOf(!prefs.autofillOffered && !AutofillSetup.isEnabled(context)) }
+    if (!show) return
+    fun done() {
+        prefs.autofillOffered = true
+        show = false
+    }
+    AlertDialog(
+        onDismissRequest = { done() },
+        title = { Text(T("Inloggegevens invullen", "Fill in login details")) },
+        text = { Text(T("NVict Pass kan inlogvelden in apps en browsers voor je invullen en nieuwe inloggegevens opslaan. " +
+            "Zet daarvoor NVict Pass aan als invuldienst. Je kunt dit later ook doen bij Instellingen.",
+            "NVict Pass can fill login fields in apps and browsers for you and save new login details. " +
+                "To do so, turn on NVict Pass as autofill service. You can also do this later in Settings.")) },
+        confirmButton = { TextButton(onClick = { done(); AutofillSetup.request(context) }) { Text(T("Inschakelen", "Turn on")) } },
+        dismissButton = { TextButton(onClick = { done() }) { Text(T("Niet nu", "Not now")) } },
+    )
 }
 
 // ------------------------------------------------------------------ hoofdwachtwoord wijzigen

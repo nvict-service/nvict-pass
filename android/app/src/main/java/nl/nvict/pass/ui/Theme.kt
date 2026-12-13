@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -47,11 +48,17 @@ class AccentColor(val key: String, val nl: String, val en: String, val light: Co
 /** Dezelfde kleuren als op Windows. */
 val ACCENTS = listOf(
     AccentColor("blue", "Blauw", "Blue", Color(0xFF10A2DD), Color(0xFF10A2DD)),
+    AccentColor("indigo", "Indigo", "Indigo", Color(0xFF4755C9), Color(0xFF8490F2)),
     AccentColor("purple", "Paars", "Purple", Color(0xFF8559A5), Color(0xFFA77FC6)),
-    AccentColor("green", "Groen", "Green", Color(0xFF23884C), Color(0xFF3CBF72)),
-    AccentColor("orange", "Oranje", "Orange", Color(0xFFD2690A), Color(0xFFF28C28)),
+    AccentColor("pink", "Roze", "Pink", Color(0xFFC2407E), Color(0xFFF277AD)),
     AccentColor("red", "Rood", "Red", Color(0xFFD13438), Color(0xFFFF6B6E)),
+    AccentColor("orange", "Oranje", "Orange", Color(0xFFD2690A), Color(0xFFF28C28)),
+    AccentColor("yellow", "Geel", "Yellow", Color(0xFFA67800), Color(0xFFF2C230)),
+    AccentColor("green", "Groen", "Green", Color(0xFF23884C), Color(0xFF3CBF72)),
+    AccentColor("teal", "Zeegroen", "Teal", Color(0xFF0F8A80), Color(0xFF2CC4B6)),
+    AccentColor("brown", "Bruin", "Brown", Color(0xFF8A5A3C), Color(0xFFC08F6E)),
     AccentColor("graphite", "Grafiet", "Graphite", Color(0xFF5F6B7A), Color(0xFF9AA6B4)),
+    AccentColor("mono", "Zwart-wit", "Black and white", Color(0xFF2B2B2B), Color(0xFFE6E6E6)),
 )
 
 /** "Kleuren van je achtergrond" (Material You) kan pas vanaf Android 12. */
@@ -91,7 +98,7 @@ private fun darkScheme(accent: AccentColor): ColorScheme {
     val secondary = if (accent.key == "purple") NVictColors.Accent else Color(0xFFA77FC6)
     return darkColorScheme(
         primary = accent.dark,
-        onPrimary = if (accent.key == "graphite") Color(0xFF14181D) else Color.White,
+        onPrimary = if (accent.key == "graphite" || accent.dark.luminance() > 0.40f) Color(0xFF14181D) else Color.White,
         primaryContainer = lerp(accent.dark, Color.Black, 0.45f),
         onPrimaryContainer = Color.White,
         secondary = secondary,

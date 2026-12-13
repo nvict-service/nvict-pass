@@ -115,6 +115,31 @@ Android-app in één repo. Gestart 12-12-2026.
   met `ui/ui_icons.py` (Material Icons, gemaakt door `tools/make_icons.py`); Android: `leadingIcon` bij elk
   `DropdownMenuItem`.
 
+- **Instellingen** (wens Neil 13-12-2026): uitleg nooit direct in beeld maar achter een i-symbool (Android `InfoButton`/
+  `SettingSwitch`/`SectionTitle(tekst, uitleg)` in `ui/Screens.kt`; Windows `_with_info()` in `ui/dialogs.py`, opent
+  `QWhatsThis`). Volgorde Android: Inloggegevens invullen (invuldienst + passkeys) › Beveiliging › Uiterlijk ›
+  Automatische back-up › Deze database. Eén keer na de installatie biedt de app aan de invuldienst aan te zetten
+  (`AutofillOffer`, `prefs.autofillOffered`). Twaalf accentkleuren (blue/indigo/purple/pink/red/orange/yellow/green/
+  teal/brown/graphite/mono), gelijk in `ui/Theme.kt` en `ui/theme.py`; tekst op het accentvlak donker bij luminantie
+  > 0,40. Nergens de naam van Neil in voorbeelden of testdata.
+- **Beveiliging nagelopen 13-12-2026** (niet opnieuw losser maken):
+  - Zelfde site = `core/sites.py` / `data/Sites.kt` (test controleert dat de lijsten gelijk zijn): gelijk of
+    subdomein, maar niet via een gedeeld domein (co.uk, github.io, synology.me …; selectie, geen volledige Public
+    Suffix List).
+  - Android-invuldienst gelooft het webadres alleen van een vertrouwde browser (`data/Browsers.kt`: pakketnaam én
+    ondertekening uit de lijsten in `assets/`); bij elke andere app telt alleen de app zelf. Op een http-pagina staat
+    er niets direct in de lijst.
+  - Android vergrendelt op de echte klok (`Session.lockAt`, `elapsedRealtime`): de Handler-timer loopt niet door in
+    slaapstand. `Session.vault` controleert dat bij elke aanroep.
+  - Android wist het klembord ook als de app op de achtergrond is (lezen mag dan niet, wissen wel).
+  - Tijdelijke bijlagen worden ook bij het starten gewist (beide).
+  - Windows: browserkoppelingen staan in de database (Meta/CustomData `KPXC_BROWSER_<naam>`, zoals KeePassXC), niet
+    meer in settings.json (oude verhuizen vanzelf); `set-login` op een bestaand item vraagt bevestiging in het venster;
+    een update zonder sha256 wordt niet gedownload.
+  - Bekende grenzen: een programma dat onder hetzelfde Windows-account draait kan met de pipe praten (zoals bij
+    KeePassXC); een gekoppelde app op Android wordt herkend aan de pakketnaam; geheimen staan als gewone tekst in het
+    werkgeheugen zolang de kluis open is.
+
 ## Huisstijl
 
 - Pictogram in de stijl van NVict Auth (wens Neil 12-12-2026): donker vlak `#0F0F18`, schild met cyaan rand

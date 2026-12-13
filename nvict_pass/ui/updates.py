@@ -84,16 +84,20 @@ class _Download(QThread):
         try:
             folder = tempfile.mkdtemp(prefix="NVictPass_update_")
             path = os.path.join(folder, f"NVict_Pass_v{self.ver}_Setup.exe")
+            expected = str(self.sha256 or "").strip().lower()
+            if len(expected) != 64:
+                # Zonder controlesom wordt er niets gedownload of gestart
+                raise ValueError(T("De update heeft geen controlesom; er is niets gedownload.",
+                                   "The update has no checksum; nothing was downloaded."))
             urllib.request.urlretrieve(self.url, path)
-            if self.sha256:
-                digest = hashlib.sha256()
-                with open(path, "rb") as fh:
-                    for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                        digest.update(chunk)
-                if digest.hexdigest().lower() != str(self.sha256).strip().lower():
-                    os.remove(path)
-                    raise ValueError(T("De controlesom van de download klopt niet; de download is verwijderd.",
-                                       "The checksum of the download is wrong; the download was removed."))
+            digest = hashlib.sha256()
+            with open(path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if digest.hexdigest().lower() != expected:
+                os.remove(path)
+                raise ValueError(T("De controlesom van de download klopt niet; de download is verwijderd.",
+                                   "The checksum of the download is wrong; the download was removed."))
             self.ok.emit(path)
         except Exception as exc:
             self.failed.emit(str(exc))

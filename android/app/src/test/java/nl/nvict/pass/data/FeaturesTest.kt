@@ -34,19 +34,19 @@ class FeaturesTest {
 
     @Test
     fun parsesChrome() {
-        val r = Transfer.parseCsv("name,url,username,password,note\nBank,https://bank.nl,neil,geheim,hoi\n")
+        val r = Transfer.parseCsv("name,url,username,password,note\nBank,https://bank.nl,jan,geheim,hoi\n")
         assertEquals("Chrome / Edge", r.source)
-        assertEquals(Transfer.Record("Bank", "neil", "geheim", "https://bank.nl", "hoi"), r.records.single())
+        assertEquals(Transfer.Record("Bank", "jan", "geheim", "https://bank.nl", "hoi"), r.records.single())
     }
 
     @Test
     fun parsesBitwardenWithFolderAndSkipsCards() {
         val r = Transfer.parseCsv(
             "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n" +
-                "Werk,1,login,Portal,,,0,https://portal.nl,neil,pw,\nWerk,,card,Kaart,,,0,,,,\n")
+                "Werk,1,login,Portal,,,0,https://portal.nl,jan,pw,\nWerk,,card,Kaart,,,0,,,,\n")
         assertEquals("Bitwarden", r.source)
         val p = r.records.single()
-        assertEquals(listOf("Portal", "neil", "pw", "https://portal.nl", "Werk"), listOf(p.title, p.username, p.password, p.url, p.group))
+        assertEquals(listOf("Portal", "jan", "pw", "https://portal.nl", "Werk"), listOf(p.title, p.username, p.password, p.url, p.group))
         assertTrue(p.favorite)
     }
 
@@ -54,7 +54,7 @@ class FeaturesTest {
     fun parsesKeePassXcAndQuotedFields() {
         val r = Transfer.parseCsv(
             "\"Group\",\"Title\",\"Username\",\"Password\",\"URL\",\"Notes\",\"TOTP\",\"Icon\",\"Last Modified\",\"Created\"\r\n" +
-                "\"Root/Werk/Klant\",\"Mail, privé\",\"neil\",\"p\"\"w\",\"https://m.nl\",\"regel 1\nregel 2\",\"\",\"0\",\"\",\"\"\r\n")
+                "\"Root/Werk/Klant\",\"Mail, privé\",\"jan\",\"p\"\"w\",\"https://m.nl\",\"regel 1\nregel 2\",\"\",\"0\",\"\",\"\"\r\n")
         assertEquals("KeePassXC", r.source)
         val m = r.records.single()
         assertEquals(listOf("Mail, privé", "p\"w", "regel 1\nregel 2", "Werk/Klant"), listOf(m.title, m.password, m.notes, m.group))
@@ -74,7 +74,7 @@ class FeaturesTest {
 
     @Test
     fun exportIsReadBack() {
-        val csv = Transfer.exportCsv(listOf(listOf("Root/Werk", "Mail", "neil", "p\"w,x", "https://m.nl", "a\nb", "", "0", "", "")))
+        val csv = Transfer.exportCsv(listOf(listOf("Root/Werk", "Mail", "jan", "p\"w,x", "https://m.nl", "a\nb", "", "0", "", "")))
         val back = Transfer.parseCsv(csv).records.single()
         assertEquals(listOf("Mail", "p\"w,x", "a\nb", "Werk"), listOf(back.title, back.password, back.notes, back.group))
     }

@@ -37,7 +37,7 @@ def b64u(data: bytes) -> str:
 
 
 def creation_options(rp_id="voorbeeld.nl", algs=(-7, -257), exclude=()):
-    return {"rp": {"id": rp_id, "name": "Voorbeeld"}, "user": {"id": b64u(b"user-123"), "name": "neil@voorbeeld.nl",
+    return {"rp": {"id": rp_id, "name": "Voorbeeld"}, "user": {"id": b64u(b"user-123"), "name": "jan@voorbeeld.nl",
             "displayName": "Neil"}, "challenge": b64u(os.urandom(32)),
             "pubKeyCredParams": [{"type": "public-key", "alg": a} for a in algs],
             "excludeCredentials": [{"type": "public-key", "id": i} for i in exclude],
@@ -100,11 +100,11 @@ def test_rp_id_must_belong_to_the_origin():
 def test_keepassxc_entry_is_used(tmp_path):
     # Een passkey zoals KeePassXC hem opslaat (andere app, zelfde velden)
     key = ECC.generate(curve="P-256")
-    fields = {passkeys.USERNAME: "neil", passkeys.CREDENTIAL_ID: b64u(b"x" * 32),
+    fields = {passkeys.USERNAME: "jan", passkeys.CREDENTIAL_ID: b64u(b"x" * 32),
               passkeys.PRIVATE_KEY: key.export_key(format="PEM", use_pkcs8=True),
               passkeys.RELYING_PARTY: "github.com", passkeys.USER_HANDLE: b64u(b"gh-user")}
     v = Vault.create(tmp_path / "a.kdbx", composite_key(PW), "T")
-    uid = v.add("GitHub", "neil", "pw", "https://github.com")
+    uid = v.add("GitHub", "jan", "pw", "https://github.com")
     entry = v._kp.find_entries(uuid=__import__("uuid").UUID(uid), first=True)
     for k, val in fields.items():
         entry.set_custom_property(k, val, protect=k in passkeys.PROTECTED)
@@ -112,7 +112,7 @@ def test_keepassxc_entry_is_used(tmp_path):
     got = v.get(uid)
     assert got.passkey_rp == "github.com" and all(not passkeys.is_passkey_field(f.name) for f in got.fields)
     # Bewerken laat de passkey staan
-    v.update(uid, "GitHub", "neil", "nieuw", "https://github.com", fields=[])
+    v.update(uid, "GitHub", "jan", "nieuw", "https://github.com", fields=[])
     assert [p.rp_id for p in v.passkeys()] == ["github.com"]
     request = {"challenge": b64u(os.urandom(32)), "rpId": "github.com", "allowCredentials": [{"type": "public-key", "id": b64u(b"x" * 32)}]}
     rp_id, found = passkeys.matching(request, "https://github.com", v.passkeys())
@@ -159,7 +159,7 @@ def test_bridge_register_then_login(tmp_path):
     QCoreApplication.instance() or QCoreApplication([])
     from nvict_pass.browser.server import BrowserBridge
     vault = Vault.create(tmp_path / "a.kdbx", composite_key(PW), "T")
-    login = vault.add("Voorbeeld", "neil@voorbeeld.nl", "pw", "https://www.voorbeeld.nl")
+    login = vault.add("Voorbeeld", "jan@voorbeeld.nl", "pw", "https://www.voorbeeld.nl")
     window = FakeWindow(vault)
     bridge = BrowserBridge.__new__(BrowserBridge)
     bridge.window = window
