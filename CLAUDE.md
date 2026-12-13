@@ -164,7 +164,8 @@ Android-app in één repo. Gestart 12-12-2026.
 - **Vragen van de browser altijd bovenop** (melding Neil 13-12-2026: bij een tweede browser kwam de vraag om te koppelen
   niet in beeld): `MainWindow._ask()` zet koppelen / toestaan per website / wachtwoord bijwerken / passkeys op
   "altijd bovenop" en zonder ouder als het hoofdvenster verborgen of geminimaliseerd is (`_prompt_parent`). Het
-  hoofdvenster zelf komt daarbij niet meer naar voren. Oorzaak bij Neil niet zeker vastgesteld.
+  hoofdvenster zelf komt daarbij niet meer naar voren. Oorzaak bij Neil niet zeker vastgesteld. Door Neil bevestigd
+  (13-12-2026): actief blijven bij sluiten, één exemplaar en het koppelen van een tweede browser werken.
 - **KeePassHttp** (vraag Neil 13-12-2026): wordt niet ondersteund. De instellingen die KeePassHttp in de database zette
   (item "KeePassHttp Settings", veld "KeePassHttp Settings" per item) blijven staan maar worden niet gebruikt; de
   browserkoppeling loopt via KeePassXC-Browser en kiest op het adres van het item.
