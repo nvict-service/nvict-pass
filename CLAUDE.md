@@ -155,6 +155,16 @@ Android-app in één repo. Gestart 12-12-2026.
   thema was een vinkje niet te zien, gemeld door Neil 13-12-2026). "Scherm aan houden bij een getoond wachtwoord" bestaat op Windows niet meer
   (alleen Android). **Starten met Windows:** `core/autostart.py` (HKCU Run "NVict Pass", parameter `--autostart` =
   geminimaliseerd starten); alleen in de geïnstalleerde versie, niet in de Store-versie; de installer haalt de regel weg.
+- **Actief blijven bij sluiten** (wens Neil 13-12-2026, standaard aan: `settings.close_to_tray`): het kruisje verbergt
+  het venster, het programma blijft in het systeemvak (`MainWindow._setup_tray`, menu Openen / Vergrendelen /
+  Afsluiten). Echt afsluiten = `MainWindow.quit()` (knop Afsluiten in het lint, Ctrl+Q, systeemvak); ook de update en
+  het afsluiten van Windows (`commitDataRequest`) zetten `_quitting`. `app.py`: `setQuitOnLastWindowClosed(False)`, en
+  één exemplaar per gebruiker (QLocalServer `nvict-pass-venster-<hash>`): een tweede start toont het bestaande venster.
+  Met `--autostart` start het programma dan zonder venster in het systeemvak.
+- **Vragen van de browser altijd bovenop** (melding Neil 13-12-2026: bij een tweede browser kwam de vraag om te koppelen
+  niet in beeld): `MainWindow._ask()` zet koppelen / toestaan per website / wachtwoord bijwerken / passkeys op
+  "altijd bovenop" en zonder ouder als het hoofdvenster verborgen of geminimaliseerd is (`_prompt_parent`). Het
+  hoofdvenster zelf komt daarbij niet meer naar voren. Oorzaak bij Neil niet zeker vastgesteld.
 - **KeePassHttp** (vraag Neil 13-12-2026): wordt niet ondersteund. De instellingen die KeePassHttp in de database zette
   (item "KeePassHttp Settings", veld "KeePassHttp Settings" per item) blijven staan maar worden niet gebruikt; de
   browserkoppeling loopt via KeePassXC-Browser en kiest op het adres van het item.

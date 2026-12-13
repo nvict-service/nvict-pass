@@ -502,6 +502,8 @@ class VaultPage(QWidget):
             ("settings", "settings", T("Instellingen", "Settings"), T("Instellingen…", "Settings…")),
             ("updates", "system_update", T("Updates", "Updates"), T("Controleren op updates", "Check for updates")),
             ("about", "info", T("Over", "About"), T("Over NVict Pass", "About NVict Pass")),
+            (None, None, None, None),
+            ("quit", "close", T("Afsluiten", "Quit"), T("NVict Pass helemaal afsluiten (Ctrl+Q)", "Quit NVict Pass completely (Ctrl+Q)")),
         ):
             if key is None:
                 line = QFrame()

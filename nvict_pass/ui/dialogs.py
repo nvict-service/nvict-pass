@@ -1051,6 +1051,15 @@ class SettingsDialog(QDialog):
         self.minimize = QCheckBox(T("Vergrendelen bij minimaliseren", "Lock when minimized"))
         self.minimize.setChecked(settings.lock_on_minimize)
         form.addRow("", self.minimize)
+        self.close_to_tray = QCheckBox(T("Actief blijven als het venster sluit (kruisje)", "Stay active when the window closes (X)"))
+        self.close_to_tray.setChecked(settings.close_to_tray)
+        form.addRow("", _with_info(self.close_to_tray, T(
+            "Het kruisje verbergt dan alleen het venster: NVict Pass blijft actief in het systeemvak (naast de klok), "
+            "zodat de browser kan blijven invullen. Vergrendelen na de ingestelde tijd blijft werken. Echt afsluiten: "
+            "de knop Afsluiten in het lint, Ctrl+Q of rechtsklikken op het pictogram in het systeemvak.",
+            "The X then only hides the window: NVict Pass stays active in the system tray (next to the clock), so the "
+            "browser can keep filling in. Locking after the set time keeps working. To really quit: the Quit button "
+            "in the ribbon, Ctrl+Q or right-click the icon in the system tray.")))
         form.addRow("", _with_info(self.allow_screenshots, T(
             "Uit: de vensters van NVict Pass blijven leeg in schermafbeeldingen, opnames en bij schermdelen "
             "(bijvoorbeeld bij hulp op afstand).",
@@ -1063,11 +1072,11 @@ class SettingsDialog(QDialog):
         self._autostart_possible = autostart.available() and not updatesmod.is_packaged()
         self.autostart.setEnabled(self._autostart_possible)
         form.addRow("", _with_info(self.autostart, T(
-            "NVict Pass start dan vanzelf als je je aanmeldt in Windows: geminimaliseerd en vergrendeld, zodat de "
-            "browserkoppeling meteen klaarstaat. Kan alleen in de geïnstalleerde versie van nvict.nl, niet in de versie "
+            "NVict Pass start dan vanzelf als je je aanmeldt in Windows: vergrendeld en zonder venster (in het "
+            "systeemvak, of geminimaliseerd als 'Actief blijven' uit staat), zodat de browserkoppeling meteen klaarstaat. Kan alleen in de geïnstalleerde versie van nvict.nl, niet in de versie "
             "uit de Microsoft Store.",
-            "NVict Pass then starts by itself when you sign in to Windows: minimized and locked, so the browser "
-            "integration is ready at once. Only possible in the installed version from nvict.nl, not in the Microsoft "
+            "NVict Pass then starts by itself when you sign in to Windows: locked and without a window (in the system "
+            "tray, or minimized when 'Stay active' is off), so the browser integration is ready at once. Only possible in the installed version from nvict.nl, not in the Microsoft "
             "Store version.")))
         layout.addLayout(form)
 
@@ -1120,6 +1129,7 @@ class SettingsDialog(QDialog):
                 QMessageBox.warning(self, "NVict Pass", T("Starten met Windows kon niet worden ingesteld: ",
                                                           "Start with Windows could not be set: ") + str(exc))
         s.lock_on_minimize = self.minimize.isChecked()
+        s.close_to_tray = self.close_to_tray.isChecked()
         s.check_updates = self.updates.isChecked()
         s.save()
         super().accept()

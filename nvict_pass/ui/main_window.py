@@ -11,9 +11,9 @@ import re
 import shutil
 
 from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
-from PySide6.QtGui import QCursor, QDesktopServices, QIcon
+from PySide6.QtGui import QCursor, QDesktopServices, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QInputDialog, QMainWindow, QMessageBox, QStackedWidget, QWidget,
+    QApplication, QFileDialog, QInputDialog, QMainWindow, QMenu, QMessageBox, QStackedWidget, QSystemTrayIcon, QWidget,
 )
 
 from ..core import hello
@@ -114,6 +114,7 @@ class MainWindow(QMainWindow):
         vp.lockRequested.connect(self.lock)
         vp.generatorRequested.connect(lambda: dialogs.GeneratorDialog(self, clipboard=self.clipboard).exec())
         vp.menuAction.connect(self._menu)
+        self._setup_tray()
         vp.favoriteRequested.connect(self._pin_entry)
         vp.historyRequested.connect(self._history)
         vp.passkeyRemoveRequested.connect(self._remove_passkey)
@@ -404,7 +405,43 @@ class MainWindow(QMainWindow):
                 pass
         return super().nativeEvent(event_type, message)
 
+    # ------------------------------------------------------------------ systeemvak en afsluiten
+
+    def _setup_tray(self) -> None:
+        """Pictogram in het systeemvak: het venster terughalen, vergrendelen of echt afsluiten."""
+        self._quitting = False
+        self._tray_told = False
+        self.tray = None
+        QShortcut(QKeySequence("Ctrl+Q"), self).activated.connect(self.quit)
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        self.tray = QSystemTrayIcon(self.windowIcon(), self)
+        self.tray.setToolTip("NVict Pass")
+        menu = QMenu()
+        menu.addAction(T("NVict Pass openen", "Open NVict Pass")).triggered.connect(self.bring_to_front)
+        menu.addAction(T("Vergrendelen", "Lock")).triggered.connect(self.lock)
+        menu.addSeparator()
+        menu.addAction(T("Afsluiten", "Quit")).triggered.connect(self.quit)
+        self._tray_menu = menu
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(self._tray_clicked)
+        self.tray.setVisible(self.settings.close_to_tray)
+
+    def _tray_clicked(self, reason) -> None:
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+            self.bring_to_front()
+
+    def stays_in_tray(self) -> bool:
+        """Blijft het programma actief als het venster dichtgaat?"""
+        return bool(self.settings.close_to_tray and self.tray is not None)
+
+    def quit(self) -> None:
+        """Echt afsluiten (lint, systeemvak, Ctrl+Q, Windows sluit af)."""
+        self._quitting = True
+        self.close()
+
     def _prepare_exit(self):
+        self._quitting = True
         self.clipboard.clear()
         if self.vault and not self._busy:
             self.vault.lock()
@@ -415,17 +452,33 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(T("Bezig met opslaan… NVict Pass sluit zo.", "Saving… NVict Pass will close shortly."))
             event.ignore()
             return
+        if self.stays_in_tray() and not self._quitting:
+            # Het kruisje sluit alleen het venster; NVict Pass blijft actief voor de browser
+            event.ignore()
+            self.hide()
+            if self.settings.lock_on_minimize and self.vault:
+                self.lock()
+            if not self._tray_told:
+                self._tray_told = True
+                self.tray.showMessage("NVict Pass", T(
+                    "NVict Pass blijft actief in het systeemvak. Afsluiten kan via het pictogram daar of de knop Afsluiten.",
+                    "NVict Pass stays active in the system tray. Quit via the icon there or the Quit button."),
+                    QSystemTrayIcon.MessageIcon.Information, 5000)
+            return
         self.clipboard.clear()
         _clear_temp_attachments()
         if self.vault:
             self.vault.lock()
             self.vault = None
+        if self.tray is not None:
+            self.tray.hide()
         if self._session_registered:
             try:
                 ctypes.windll.wtsapi32.WTSUnRegisterSessionNotification(int(self.winId()))
             except Exception:
                 pass
         event.accept()
+        QApplication.quit()
 
     # ------------------------------------------------------------------ synchroniseren
 
@@ -873,7 +926,11 @@ class MainWindow(QMainWindow):
         if key == "settings":
             if dialogs.SettingsDialog(self, self.settings, self.hello_available).exec():
                 self._apply_look()
+                if self.tray is not None:
+                    self.tray.setVisible(self.settings.close_to_tray)
             self._restart_autolock()
+        elif key == "quit":
+            self.quit()
         elif key == "about":
             dialogs.AboutDialog(self).exec()
         elif key == "updates":
@@ -971,39 +1028,58 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
 
+    def _prompt_parent(self):
+        """Venster waar een vraag van de browser bij hoort. Staat NVict Pass in het systeemvak of geminimaliseerd,
+        dan komt de vraag los in beeld: een venster van een verborgen of geminimaliseerd hoofdvenster toont Windows niet."""
+        return self if self.isVisible() and not self.isMinimized() else None
+
+    def _ask(self, dialog) -> bool:
+        """Een vraag van de browser tonen, altijd bovenop: Windows laat een programma op de achtergrond anders niet
+        naar voren komen en dan blijft de vraag onzichtbaar achter de browser staan."""
+        dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        dialog.setWindowIcon(self.windowIcon())
+        if not dialog.windowTitle():
+            dialog.setWindowTitle("NVict Pass")
+
+        def front():
+            dialog.raise_()
+            dialog.activateWindow()
+            QApplication.alert(dialog)
+
+        QTimer.singleShot(0, front)
+        return bool(dialog.exec())
+
     def ask_browser_association(self, db_name: str) -> str | None:
         """Bevestiging voor een nieuwe browserkoppeling; geeft de naam terug of None."""
-        self.bring_to_front()
-        dialog = dialogs.BrowserAssociateDialog(self, db_name)
-        return dialog.name() if dialog.exec() else None
+        dialog = dialogs.BrowserAssociateDialog(self._prompt_parent(), db_name)
+        return dialog.name() if self._ask(dialog) else None
 
     def ask_browser_access(self, site: str, items: list):
         """De browser vraagt de gegevens van items voor een site. Geeft (toegestane uuids, onthouden) of None."""
-        self.bring_to_front()
-        dialog = dialogs.BrowserAccessDialog(self, site, items)
-        return (dialog.chosen(), dialog.remember()) if dialog.exec() else None
+        dialog = dialogs.BrowserAccessDialog(self._prompt_parent(), site, items)
+        return (dialog.chosen(), dialog.remember()) if self._ask(dialog) else None
 
     def ask_browser_update(self, title: str, username: str) -> bool:
         """Bevestiging voordat de browser het wachtwoord van een bestaand item vervangt."""
-        self.bring_to_front()
         who = f"{title} ({username})" if username else title
-        answer = QMessageBox.question(
-            self, T("Wachtwoord bijwerken?", "Update password?"),
+        box = QMessageBox(
+            QMessageBox.Icon.Question, T("Wachtwoord bijwerken?", "Update password?"),
             T(f"De browser wil het wachtwoord van '{who}' vervangen. Het oude wachtwoord blijft in de geschiedenis staan.",
-              f"The browser wants to replace the password of '{who}'. The old password stays in the history."))
-        return answer == QMessageBox.StandardButton.Yes
+              f"The browser wants to replace the password of '{who}'. The old password stays in the history."),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self._prompt_parent())
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        self._ask(box)
+        return box.standardButton(box.clickedButton()) == QMessageBox.StandardButton.Yes
 
     def ask_passkey_register(self, rp_id: str, username: str, candidates: list) -> str | None:
         """Bevestiging voor een nieuwe passkey. Geeft "" (nieuw item), een item-UUID of None (geannuleerd)."""
-        self.bring_to_front()
-        dialog = dialogs.PasskeyRegisterDialog(self, rp_id, username, candidates)
-        return dialog.choice() if dialog.exec() else None
+        dialog = dialogs.PasskeyRegisterDialog(self._prompt_parent(), rp_id, username, candidates)
+        return dialog.choice() if self._ask(dialog) else None
 
     def ask_passkey_login(self, rp_id: str, found: list):
         """Kiezen en bevestigen met welke passkey er wordt aangemeld; None = geannuleerd."""
-        self.bring_to_front()
-        dialog = dialogs.PasskeyLoginDialog(self, rp_id, found)
-        return dialog.chosen() if dialog.exec() else None
+        dialog = dialogs.PasskeyLoginDialog(self._prompt_parent(), rp_id, found)
+        return dialog.chosen() if self._ask(dialog) else None
 
     def run_for_browser(self, fn, *args, on_done=None, on_error=None):
         self._run(fn, *args, on_done=on_done, on_error=on_error, busy_text=T("Opslaan…", "Saving…"))
