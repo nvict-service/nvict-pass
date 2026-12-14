@@ -105,6 +105,11 @@ Android-app in één repo. Gestart 12-12-2026.
   (`Caller`), dan clientDataJSON = "<placeholder>" en de hash van de browser. Een gewone app (origin
   `android:apk-key-hash:…`) kan zonder internet niet tegen assetlinks gecontroleerd worden: altijd bevestigen, onthouden
   per item in CustomData `NVictPass.PasskeyApps` ("pakket|sha256"). Instellingen › Passkeys opent het systeemscherm.
+  Grens van de extensie (nagekeken in de broncode van KeePassXC-Browser, 14-12-2026): vóór een passkey-verzoek test de
+  extensie de koppeling zónder om ontgrendelen te vragen (`testAssociation(tab, [false])`). Is de kluis vergrendeld of
+  het programma niet bereikbaar, dan komt het verzoek nooit bij NVict Pass aan en valt de extensie (met "terugval" aan)
+  terug op Windows, dat dan alleen een beveiligingssleutel (USB) aanbiedt. Eerst ontgrendelen dus. Een aanmelding met
+  `mediation: "conditional"` (passkey in de invullijst van de site) gaat altijd rechtstreeks naar de browser/Windows.
 - **Schermopnames** (wens Neil 12-12-2026): standaard geblokkeerd, instelbaar (`allow_screenshots`/`allowScreenshots`).
   Windows: `SetWindowDisplayAffinity` op elk venster (`ui/winutil.py`, via de eventFilter); Android: FLAG_SECURE via
   `followScreenCapture()`. **Scherm aan houden** zolang een wachtwoord zichtbaar is (`keep_screen_on`, standaard aan):
