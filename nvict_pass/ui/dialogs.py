@@ -1072,12 +1072,23 @@ class SettingsDialog(QDialog):
         self._autostart_possible = autostart.available() and not updatesmod.is_packaged()
         self.autostart.setEnabled(self._autostart_possible)
         form.addRow("", _with_info(self.autostart, T(
-            "NVict Pass start dan vanzelf als je je aanmeldt in Windows: vergrendeld en zonder venster (in het "
-            "systeemvak, of geminimaliseerd als 'Actief blijven' uit staat), zodat de browserkoppeling meteen klaarstaat. Kan alleen in de geïnstalleerde versie van nvict.nl, niet in de versie "
-            "uit de Microsoft Store.",
-            "NVict Pass then starts by itself when you sign in to Windows: locked and without a window (in the system "
-            "tray, or minimized when 'Stay active' is off), so the browser integration is ready at once. Only possible in the installed version from nvict.nl, not in the Microsoft "
-            "Store version.")))
+            "NVict Pass start dan vanzelf als je je aanmeldt in Windows, zodat de browserkoppeling meteen klaarstaat. "
+            "Kan alleen in de geïnstalleerde versie van nvict.nl, niet in de versie uit de Microsoft Store.",
+            "NVict Pass then starts by itself when you sign in to Windows, so the browser integration is ready at "
+            "once. Only possible in the installed version from nvict.nl, not in the Microsoft Store version.")))
+        self.unlock_on_autostart = QCheckBox(T("Dan meteen om ontgrendelen vragen", "Then ask to unlock right away"))
+        self.unlock_on_autostart.setChecked(settings.unlock_on_autostart)
+        self.unlock_on_autostart.setEnabled(self._autostart_possible and self.autostart.isChecked())
+        self.autostart.toggled.connect(lambda on: self.unlock_on_autostart.setEnabled(self._autostart_possible and on))
+        form.addRow("", _with_info(self.unlock_on_autostart, T(
+            "Aan: bij het starten met Windows vraagt NVict Pass direct om te ontgrendelen (Windows Hello of je "
+            "hoofdwachtwoord). Daarna verdwijnt het venster naar het systeemvak (of het wordt geminimaliseerd als "
+            "'Actief blijven' uit staat) en blijft de kluis open voor je browser, tot de ingestelde tijd voor "
+            "automatisch vergrendelen. Uit: NVict Pass start vergrendeld en zonder venster.",
+            "On: when starting with Windows, NVict Pass asks to unlock right away (Windows Hello or your master "
+            "password). After that the window goes to the system tray (or is minimized when 'Stay active' is off) "
+            "and the vault stays open for your browser, until the set time for automatic locking. Off: NVict Pass "
+            "starts locked and without a window.")))
         layout.addLayout(form)
 
         layout.addWidget(label(T("Back-up en updates", "Backup and updates"), "section"))
@@ -1130,6 +1141,7 @@ class SettingsDialog(QDialog):
                                                           "Start with Windows could not be set: ") + str(exc))
         s.lock_on_minimize = self.minimize.isChecked()
         s.close_to_tray = self.close_to_tray.isChecked()
+        s.unlock_on_autostart = self.unlock_on_autostart.isChecked()
         s.check_updates = self.updates.isChecked()
         s.save()
         super().accept()

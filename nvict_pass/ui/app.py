@@ -77,10 +77,8 @@ def main() -> int:
 
     server.newConnection.connect(second_start)
     app.commitDataRequest.connect(lambda _manager: setattr(window, "_quitting", True))   # Windows sluit af of meldt af
-    if autostart and window.stays_in_tray():
-        pass                      # gestart door Windows bij het aanmelden: alleen het pictogram in het systeemvak
-    elif autostart:
-        window.showMinimized()
+    if autostart:
+        window.start_from_windows()   # gestart door Windows bij het aanmelden
     else:
         window.show()
     return app.exec()

@@ -67,6 +67,7 @@ class MainWindow(QMainWindow):
         self._close_pending = False
         self._session_registered = False
         self._hello_auto_tried: set[str] = set()
+        self._to_background_after_unlock = False
 
         self.setWindowTitle("NVict Pass")
         icon_path = resource_path("favicon.ico")
@@ -308,8 +309,11 @@ class MainWindow(QMainWindow):
         self._show_vault()
         self._restart_autolock()
         self.refresh_timer.start()
+        to_background, self._to_background_after_unlock = self._to_background_after_unlock, False
         if enroll:
             self._enroll_hello()
+        elif to_background:
+            self._go_to_background()
 
     def _enroll_hello(self):
         if not self.vault:
@@ -383,6 +387,46 @@ class MainWindow(QMainWindow):
                 self._hello_auto_tried.add(self.current_path)
                 QTimer.singleShot(200, self._unlock_with_hello)
         super().changeEvent(event)
+
+    def start_from_windows(self) -> None:
+        """Gestart door Windows bij het aanmelden: om ontgrendelen vragen en daarna naar de achtergrond, of (als dat
+        uit staat of er nog geen database is) meteen vergrendeld naar de achtergrond."""
+        wants_unlock = (self.settings.unlock_on_autostart and self.stack.currentWidget() is self.unlock_page
+                        and bool(self.current_path))
+        if not wants_unlock:
+            if not self.stays_in_tray():
+                self.showMinimized()
+            return
+        self._to_background_after_unlock = True
+        self.bring_to_front()
+        QApplication.alert(self)
+        QTimer.singleShot(900, self._autostart_hello)
+
+    def _autostart_hello(self) -> None:
+        """Windows Hello meteen tonen, ook als het venster bij het aanmelden niet het actieve venster werd."""
+        if (not self.vault and self.isVisible() and self.stack.currentWidget() is self.unlock_page and self.current_path
+                and self.current_path not in self._hello_auto_tried and self.unlock_page.hello_button.isVisible()):
+            self._hello_auto_tried.add(self.current_path)
+            self._unlock_with_hello()
+
+    def _go_to_background(self) -> None:
+        """Na het ontgrendelen bij het starten met Windows: het venster weg, de kluis blijft open voor de browser."""
+        if self.stays_in_tray():
+            self.hide()
+            if not self._tray_told:
+                self._tray_told = True
+                self.tray.showMessage("NVict Pass", T(
+                    "Ontgrendeld. NVict Pass staat in het systeemvak en vult in uw browser in.",
+                    "Unlocked. NVict Pass is in the system tray and fills in your browser."),
+                    QSystemTrayIcon.MessageIcon.Information, 4000)
+        elif not self.settings.lock_on_minimize:
+            self.showMinimized()
+
+    def hideEvent(self, event):
+        # venster gesloten of geminimaliseerd zonder te ontgrendelen: een latere ontgrendeling houdt het venster in beeld
+        if not self.vault:
+            self._to_background_after_unlock = False
+        super().hideEvent(event)
 
     def showEvent(self, event):
         super().showEvent(event)

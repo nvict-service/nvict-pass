@@ -21,7 +21,7 @@ Wat is er nieuw in NVict Pass 1.0.0:
 - Lint bovenaan: alles uit het menu staat direct in beeld, met daaronder de knoppen Nieuw, Groep, Generator en Vergrendelen.
 - De gegevens van het gekozen item staan naar keuze rechts van de lijst, onder de lijst of worden niet getoond.
 - Het kruisje sluit alleen het venster: NVict Pass blijft actief in het systeemvak, zodat uw browser kan blijven invullen. Uit te zetten bij Instellingen; echt afsluiten met de knop Afsluiten, Ctrl+Q of het pictogram in het systeemvak.
-- Starten met Windows: NVict Pass start dan geminimaliseerd en vergrendeld bij het aanmelden.
+- Starten met Windows: NVict Pass start dan bij het aanmelden en vraagt meteen om te ontgrendelen; daarna staat het in het systeemvak, klaar voor uw browser. Liever vergrendeld starten? Dat stelt u in bij Instellingen.
 - Uiterlijk: twaalf accentkleuren. In Instellingen staat de uitleg achter een i-symbool.
 - De browser krijgt de inloggegevens van een website pas nadat u dat in NVict Pass voor die website heeft toegestaan (één keer of onthouden).
 - Extra beveiliging van de browserkoppeling: de koppeling met uw browser staat versleuteld in de database zelf, een bestaand wachtwoord wordt alleen na uw bevestiging vervangen en gegevens worden alleen ingevuld op het juiste domein (ook bij gedeelde domeinen zoals github.io).

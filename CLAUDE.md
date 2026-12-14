@@ -165,7 +165,10 @@ Android-app in één repo. Gestart 12-12-2026.
   Afsluiten). Echt afsluiten = `MainWindow.quit()` (knop Afsluiten in het lint, Ctrl+Q, systeemvak); ook de update en
   het afsluiten van Windows (`commitDataRequest`) zetten `_quitting`. `app.py`: `setQuitOnLastWindowClosed(False)`, en
   één exemplaar per gebruiker (QLocalServer `nvict-pass-venster-<hash>`): een tweede start toont het bestaande venster.
-  Met `--autostart` start het programma dan zonder venster in het systeemvak.
+  Met `--autostart` roept `app.py` `MainWindow.start_from_windows()` aan (wens Neil 14-12-2026, instelbaar:
+  `settings.unlock_on_autostart`, standaard aan): het ontgrendelvenster komt in beeld (Windows Hello vanzelf), en na het
+  ontgrendelen gaat het venster naar het systeemvak (`_go_to_background`; zonder systeemvak geminimaliseerd, behalve als
+  'vergrendelen bij minimaliseren' aan staat). Uit, of nog geen database: vergrendeld zonder venster zoals voorheen.
 - **Vragen van de browser altijd bovenop** (melding Neil 13-12-2026: bij een tweede browser kwam de vraag om te koppelen
   niet in beeld): `MainWindow._ask()` zet koppelen / toestaan per website / wachtwoord bijwerken / passkeys op
   "altijd bovenop" en zonder ouder als het hoofdvenster verborgen of geminimaliseerd is (`_prompt_parent`). Het

@@ -47,6 +47,7 @@ class Settings:
     current_group: str = ""      # laatst geopende groep (per sessie, niet per database)
     lock_on_minimize: bool = False
     close_to_tray: bool = True   # het kruisje verbergt het venster (systeemvak); het programma blijft actief
+    unlock_on_autostart: bool = True   # gestart door Windows: meteen om ontgrendelen vragen
     check_updates: bool = True
     recent: list[RecentDatabase] = field(default_factory=list)
 
