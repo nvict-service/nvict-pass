@@ -199,6 +199,7 @@ Android-app in één repo. Gestart 12-12-2026.
   `git fetch` en `git reset --hard origin/main`.
 - Android: testversie 1.0.2 crashte bij Database openen; opgelost (fragment). Latere functies zijn gebouwd en door de
   tests, **niet op een toestel getest** (groepen, bijlagen, invuldienst, passkeys, wisselen, wachtwoord wijzigen).
+  Wel bevestigd door Neil (14-12-2026): op de telefoon inloggen met een passkey die op de pc is aangemaakt.
 - Versie staat op 1.0.0 en is nog niet online gezet; het versienummer alleen wijzigen na overleg met Neil.
 - De keystore staat ook op de NAS: de map `NVictPython` op Neils pc (met `NVict-Pass\signing\nvict-pass.jks`) wordt naar de
   NAS gesynchroniseerd (Neil, 13-12-2026).
