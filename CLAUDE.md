@@ -190,8 +190,11 @@ Android-app in één repo. Gestart 12-12-2026.
   geïnstalleerd. Door Neil bevestigd in Chrome met KeePassXC-Browser: koppelen, invullen en de bevestiging per website
   werken. In Chrome moet de sitetoegang van de extensie op "Op alle sites" staan, anders vraagt Chrome steeds om de
   pagina opnieuw te laden. Een passkey opslaan via de extensie werkt ook (Neil 13-12-2026; in de
-  extensie moet "Passkeys inschakelen" aan staan, anders slaat Windows hem zelf op). Nog niet door Neil bevestigd:
-  inloggen met een passkey, Windows Hello, starten met Windows, de Store-versie.
+  extensie moet "Passkeys inschakelen" aan staan, anders slaat Windows hem zelf op). Inloggen met een passkey werkt ook (Neil
+  14-12-2026, na opnieuw aanmaken: de sleutel van een dag eerder gaf "Geen inloggegevens aangetroffen" = de site vroeg
+  een andere sleutel op dan in de kluis stond; oorzaak niet vastgesteld. Zoeken: "Passkey-terugval" in de extensie
+  tijdelijk uit, dan is de foutmelding te zien in plaats van het venster van Windows). Nog niet door Neil bevestigd:
+  Windows Hello, starten met Windows, de Store-versie.
 - De map `NVict-Pass` op Neils pc is met losse bestanden bijgewerkt (niet met git): vóór een `git pull` daar eerst
   `git fetch` en `git reset --hard origin/main`.
 - Android: testversie 1.0.2 crashte bij Database openen; opgelost (fragment). Latere functies zijn gebouwd en door de
