@@ -24,7 +24,7 @@ import secrets
 import time
 import uuid as uuidlib
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import argon2
@@ -1051,7 +1051,13 @@ def _move(kp: PyKeePass, element, target_group_element) -> None:
         target_group_element.append(element)
     loc = element.find("Times/LocationChanged")
     if loc is not None:
-        loc.text = kp._encode_time(datetime.now(timezone.utc))
+        # Tijden staan in hele seconden in het bestand. Een verplaatsing in dezelfde seconde als de vorige (of als het
+        # aanmaken) zou bij het samenvoegen met een ander toestel niet als nieuwer gelden en dan verloren gaan.
+        moved = datetime.now(timezone.utc).replace(microsecond=0)
+        previous = mergemod._time(kp, element, "LocationChanged")
+        if moved <= previous:
+            moved = previous.replace(microsecond=0) + timedelta(seconds=1)
+        loc.text = kp._encode_time(moved)
 
 
 FAVORITE = "NVictPass.Favorite"
