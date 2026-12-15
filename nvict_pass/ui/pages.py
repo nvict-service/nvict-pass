@@ -467,6 +467,7 @@ class VaultPage(QWidget):
         self._entries: list[EntryData] = []
         self._groups: list[GroupData] = []
         self._current_group: str | None = None
+        self._open: set[str] = set()   # groepen die de gebruiker heeft opengeklapt
         self._root: str | None = None
         self._recent: list = []
         self._current_path = ""
@@ -572,6 +573,8 @@ class VaultPage(QWidget):
         self.tree.setIndentation(16)
         self.tree.setMinimumWidth(170)
         self.tree.itemSelectionChanged.connect(self._group_selected)
+        self.tree.itemExpanded.connect(self._group_expanded)
+        self.tree.itemCollapsed.connect(self._group_collapsed)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._group_menu)
         split.addWidget(self.tree)
@@ -761,10 +764,24 @@ class VaultPage(QWidget):
         trash.setData(0, Qt.ItemDataRole.UserRole, "__trash__")
         trash.setToolTip(0, T("Verwijderde items terugzetten of definitief verwijderen", "Restore or permanently delete deleted items"))
         self.tree.addTopLevelItem(trash)
-        self.tree.expandAll()
+        # Mappen staan dicht tot de gebruiker ze opent; alleen de weg naar de gekozen groep gaat open
+        parents = {g.uuid: g.parent for g in self._groups}
+        up = parents.get(self._current_group)
+        while up is not None and up not in self._open:
+            self._open.add(up)
+            up = parents.get(up)
+        self._open &= set(items)
+        for uid, item in items.items():
+            item.setExpanded(uid == self._root or uid in self._open)
         if self._current_group in items:
             self.tree.setCurrentItem(items[self._current_group])
         self.tree.blockSignals(False)
+
+    def _group_expanded(self, item):
+        self._open.add(item.data(0, Qt.ItemDataRole.UserRole))
+
+    def _group_collapsed(self, item):
+        self._open.discard(item.data(0, Qt.ItemDataRole.UserRole))
 
     def _fill_entries(self, keep: str | None = None):
         keep = keep or self.selected_uuid()
@@ -850,6 +867,8 @@ class VaultPage(QWidget):
         self.tree.clear()
         self.search.clear()
         self._entries, self._groups = [], []
+        self._open.clear()             # bij het volgende openen staan alle mappen weer dicht
+        self._current_group = None
         self.detail.show_entry(None)
 
     # --- intern ------------------------------------------------------------
