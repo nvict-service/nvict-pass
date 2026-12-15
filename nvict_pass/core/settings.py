@@ -49,6 +49,8 @@ class Settings:
     close_to_tray: bool = True   # het kruisje verbergt het venster (systeemvak); het programma blijft actief
     unlock_on_autostart: bool = True   # gestart door Windows: meteen om ontgrendelen vragen
     check_updates: bool = True
+    #: laatste grootte en plaats van het hoofdvenster op deze pc: {w, h, x, y, max}
+    window: dict = field(default_factory=dict)
     recent: list[RecentDatabase] = field(default_factory=list)
 
     def mark_used(self, uid: str) -> None:

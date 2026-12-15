@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import shutil
 
-from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, QUrl
 from PySide6.QtGui import QCursor, QDesktopServices, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QInputDialog, QMainWindow, QMenu, QMessageBox, QStackedWidget, QSystemTrayIcon, QWidget,
@@ -73,8 +73,12 @@ class MainWindow(QMainWindow):
         icon_path = resource_path("favicon.ico")
         if icon_path.exists():
             self.setWindowIcon(QIcon(str(icon_path)))
-        self.resize(920, 640)
         self.setMinimumSize(720, 520)
+        self._window_timer = QTimer(self)   # grootte pas bewaren als het slepen klaar is
+        self._window_timer.setSingleShot(True)
+        self._window_timer.setInterval(600)
+        self._window_timer.timeout.connect(self._save_window)
+        self._restore_window()
 
         self.clipboard = ClipboardGuard(lambda: self.settings.clipboard_seconds, self)
         self.clipboard.cleared.connect(lambda: self.statusBar().showMessage(T("Klembord gewist.", "Clipboard cleared."), 3000))
@@ -375,7 +379,56 @@ class MainWindow(QMainWindow):
             winutil.set_capture_hidden(obj, not self.settings.allow_screenshots)
         return False
 
+    # ------------------------------------------------------------------ grootte van het venster
+
+    def _restore_window(self) -> None:
+        """Het venster zo groot (en op de plek) als de vorige keer; past het niet meer op een scherm, dan standaard."""
+        saved = self.settings.window if isinstance(self.settings.window, dict) else {}
+        try:
+            width, height = int(saved.get("w", 920)), int(saved.get("h", 640))
+            place = QPoint(int(saved["x"]), int(saved["y"])) if "x" in saved and "y" in saved else None
+        except (TypeError, ValueError):
+            width, height, place = 920, 640, None
+        screens = [s.availableGeometry() for s in QApplication.screens()]
+        if place is not None:
+            # de titelbalk moet op een aangesloten scherm staan, anders is het venster niet te pakken
+            screen = next((s for s in screens if s.contains(place + QPoint(60, 10))), None)
+            if screen is None:
+                place = None
+        if place is None:
+            screen = screens[0] if screens else None
+        if screen is not None:
+            width, height = min(width, screen.width()), min(height, screen.height())
+        self.resize(max(720, width), max(520, height))
+        if place is not None:
+            self.move(place)
+        if saved.get("max") is True:
+            self.setWindowState(self.windowState() | Qt.WindowState.WindowMaximized)
+
+    def _save_window(self) -> None:
+        self._window_timer.stop()
+        if not self.isVisible() or self.isMinimized() or self.isFullScreen():
+            return
+        saved = dict(self.settings.window) if isinstance(self.settings.window, dict) else {}
+        if self.isMaximized():
+            new = {**saved, "max": True}     # de grootte van vóór het maximaliseren blijft staan
+        else:
+            new = {"w": self.width(), "h": self.height(), "x": self.x(), "y": self.y(), "max": False}
+        if new != saved:
+            self.settings.window = new
+            self.settings.save()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._window_timer.start()
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        self._window_timer.start()
+
     def changeEvent(self, event):
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._window_timer.start()
         if event.type() == QEvent.Type.WindowStateChange and self.isMinimized():
             if self.settings.lock_on_minimize and self.vault:
                 self.lock()
@@ -491,6 +544,7 @@ class MainWindow(QMainWindow):
             self.vault.lock()
 
     def closeEvent(self, event):
+        self._save_window()
         if self._busy:
             self._close_pending = True
             self.statusBar().showMessage(T("Bezig met opslaan… NVict Pass sluit zo.", "Saving… NVict Pass will close shortly."))
@@ -1066,8 +1120,8 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ browserkoppeling
 
     def bring_to_front(self):
-        if self.isMinimized():
-            self.showNormal()
+        if self.isMinimized():   # terug naar hoe het venster was, ook als dat gemaximaliseerd is
+            self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         self.show()
         self.raise_()
         self.activateWindow()
