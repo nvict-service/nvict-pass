@@ -213,10 +213,13 @@ Android-app in één repo. Gestart 12-12-2026.
 
 ## Huisstijl
 
-- Pictogram in de stijl van NVict Auth (wens Neil 12-12-2026): donker vlak `#0F0F18`, schild met cyaan rand
-  `#00D4F8` en paarse vulling `#8559A6`, witte sleutel. Bron: `msix/make_icon.py` (maakt `favicon.ico`, `logo.png`,
-  `msix/logo_1024.png`, Store-tegels, Play-icoon, logo in de app); daarna `python msix/make_assets.py`. Android:
-  vector `res/drawable/ic_launcher_foreground.xml` (+ `ic_launcher_monochrome.xml`) met dezelfde vormen.
+- Pictogram = de ring van de NVict-huisstijl (keuze Neil 16-12-2026 uit een reeks voorbeelden; vervangt het schild):
+  donkere schijf `#0F0F18`, dikke open ring in de kleur van het programma (NVict Pass: `#1596BA`) en een wit
+  lijnsymbool (sleutel). Alle NVict-programma's hebben zo'n ring met een eigen kleur en symbool. Bron:
+  `msix/make_icon.py` (in elk NVict-project hetzelfde bestand, alleen `APP` verschilt; maakt `favicon.ico`, `logo.png`,
+  `msix/logo_1024.png`, Store-tegels, Play-icoon, logo in de app en de Android-vectoren
+  `res/drawable/ic_launcher_foreground.xml` + `ic_launcher_monochrome.xml`); daarna `python msix/make_assets.py`.
+  Tot en met 32 pixels dikkere lijnen. Niet op een toestel of pc bekeken.
 - Privacyverklaring en disclaimer: `legal/*.txt` (UTF-8 met BOM) → in het programma (Over), de installer en via
   `python web/make_pages.py` op de website. De Android-app linkt naar de webpagina's.
 
