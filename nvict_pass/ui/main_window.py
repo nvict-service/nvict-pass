@@ -397,7 +397,7 @@ class MainWindow(QMainWindow):
         self.start_page.set_recent(self.settings.recent)
         self.stack.setCurrentWidget(self.start_page)
         self.tab_strip.setVisible(bool(self.tabs))
-        self.ribbon.set_vault_open(False)
+        self.ribbon.set_vault_open(False, bool(self.unlocked_vaults()))
         self.setWindowTitle("NVict Pass")
 
     def show_unlock(self, path: str):
@@ -410,7 +410,7 @@ class MainWindow(QMainWindow):
             recent.use_hello if recent else self.hello_available, self.settings.hello_days)
         self.stack.setCurrentWidget(self.unlock_page)
         self.tab_strip.setVisible(True)
-        self.ribbon.set_vault_open(False)
+        self.ribbon.set_vault_open(False, bool(self.unlocked_vaults()))
         self.setWindowTitle(f"NVict Pass — {Path(path).stem}")
         if not Path(path).exists():
             self.unlock_page.show_error(T(
@@ -448,7 +448,7 @@ class MainWindow(QMainWindow):
         self.settings_page.open(tab_name, target or self.tab)
         self.stack.setCurrentWidget(self.settings_page)
         self.tab_strip.setVisible(False)
-        self.ribbon.set_vault_open(False)
+        self.ribbon.set_vault_open(False, bool(self.unlocked_vaults()))
         self.ribbon.set_settings_shown(True)
         self.setWindowTitle(T("NVict Pass — Instellingen", "NVict Pass — Settings"))
         self.settings_page.setFocus()
@@ -743,6 +743,9 @@ class MainWindow(QMainWindow):
         self.resize(max(720, width), max(520, height))
         if place is not None:
             self.move(place)
+        elif screen is not None:
+            # eerste start, of de oude plek valt buiten de schermen: midden op het hoofdscherm
+            self.move(screen.center() - QPoint(self.width() // 2, self.height() // 2))
         if saved.get("max") is True:
             self.setWindowState(self.windowState() | Qt.WindowState.WindowMaximized)
 
@@ -879,6 +882,7 @@ class MainWindow(QMainWindow):
         self.close()
 
     def _prepare_exit(self):
+        self._save_window()   # ook bij een update of het afsluiten van Windows
         self._quitting = True
         self.clipboard.clear()
         if not self._busy:
@@ -1346,12 +1350,24 @@ class MainWindow(QMainWindow):
         if key == "quit":
             self.quit()
             return
+        if key == "generator":   # werkt ook zonder open database
+            dialogs.GeneratorDialog(self, clipboard=self.clipboard).exec()
+            return
+        if key == "lock_all":
+            self.lock()
+            return
+        if key == "lock_this":
+            if self.tab is not None:
+                self.lock_tab(self.tab)
+            return
         if self.stack.currentWidget() is self.settings_page:
             self.close_settings()
         if not self.vault:
             return
-        if key == "sheet":
-            self.database_action("sheet", self.tab)
+        if key == "new":
+            self.add_entry()
+        elif key == "group":
+            self.vault_page.new_group()
         elif key == "trash":
             self._trash()
         elif key == "health":

@@ -1,9 +1,10 @@
 Wat is er nieuw in NVict Pass 1.1.0:
 
 - Meerdere databases tegelijk open, elk in een eigen tabblad onder het lint. Met + opent u nog een database; een tabblad sluit u met het kruisje. Bij het starten staan de tabbladen van de vorige keer weer klaar.
+- Het lint bovenaan bevat nu ook Nieuw, Groep, Generator en Vergrendelen, naast Controle, Prullenbak, Importeren, Exporteren, Instellingen en Afsluiten.
 - Vergrendelen: kies "Deze database" of "Alle databases". Ctrl+L en het automatisch vergrendelen sluiten alle databases tegelijk.
 - De browser vult in uit alle ontgrendelde databases die met die browser gekoppeld zijn.
-- Instellingen staan nu op één pagina met tabbladen: Uiterlijk, Beveiliging, Database, Browser en Algemeen. Wijzigingen gelden meteen, zonder Opslaan. Het lint bevat alleen nog Controle, Prullenbak, Noodblad, Importeren, Exporteren, Instellingen en Afsluiten.
+- Instellingen staan nu op één pagina met tabbladen: Uiterlijk, Beveiliging, Database, Browser en Algemeen. Wijzigingen gelden meteen, zonder Opslaan. Het noodblad drukt u af bij Instellingen › Database.
 - Zoeken vindt nu ook mappen. Klik op een gevonden map om hem te openen.
 - Extra velden: wat u typt is nu goed te zien. Elk veld heeft een eigen regel met naam, waarde en een vinkje voor geheim.
 - Bijlagen toevoegen, openen, opslaan en verwijderen kan nu ook in het venster Bewerken en bij een nieuw item, ook door bestanden in het venster te slepen. Velden en bijlagen worden samen bewaard met Opslaan.

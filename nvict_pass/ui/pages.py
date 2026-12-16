@@ -446,12 +446,13 @@ class DetailPanel(QWidget):
 
 
 class Ribbon(QWidget):
-    """Lint bovenaan het venster: wat je met de open database doet, plus Instellingen en Afsluiten.
-    Alles wat met instellingen te maken heeft staat in Instellingen (tabbladen), niet hier."""
+    """Lint bovenaan het venster: Nieuw / Groep / Generator / Vergrendelen, wat je met de open database doet, plus
+    Instellingen en Afsluiten. Alles wat met instellingen te maken heeft (ook het noodblad) staat in Instellingen
+    (tabbladen), niet hier."""
 
     action = Signal(str)
     #: knoppen die een ontgrendelde database nodig hebben
-    VAULT_ACTIONS = {"health", "trash", "sheet", "import", "export"}
+    VAULT_ACTIONS = {"new", "group", "health", "trash", "import", "export"}
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -462,9 +463,14 @@ class Ribbon(QWidget):
         rib.setSpacing(2)
         self._buttons: dict[str, tuple[QToolButton, str]] = {}
         for key, icon, text, tip in (
+            ("new", "add", T("Nieuw", "New"), T("Nieuw item (Ctrl+N)", "New item (Ctrl+N)")),
+            ("group", "create_new_folder", T("Groep", "Group"), T("Nieuwe groep", "New group")),
+            ("generator", "key", T("Generator", "Generator"), T("Wachtwoordgenerator", "Password generator")),
+            ("lock", "lock", T("Vergrendelen", "Lock"),
+             T("Deze database of alle databases vergrendelen (Ctrl+L = alle)", "Lock this database or all databases (Ctrl+L = all)")),
+            (None, None, None, None),
             ("health", "health_and_safety", T("Controle", "Check"), T("Wachtwoordcontrole…", "Password check…")),
             ("trash", "delete", T("Prullenbak", "Recycle bin"), T("Prullenbak…", "Recycle bin…")),
-            ("sheet", "print", T("Noodblad", "Emergency sheet"), T("Noodblad afdrukken…", "Print emergency sheet…")),
             (None, None, None, None),
             ("import", "file_download", T("Importeren", "Import"),
              T("Importeren uit CSV (Chrome, Edge, Firefox, Bitwarden…)…", "Import from CSV (Chrome, Edge, Firefox, Bitwarden…)…")),
@@ -488,7 +494,17 @@ class Ribbon(QWidget):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             if key == "settings":
                 button.setCheckable(True)
-            button.clicked.connect(lambda _=False, k=key: self.action.emit(k))
+            if key == "lock":
+                menu = QMenu(button)
+                menu.addAction(T("Deze database vergrendelen", "Lock this database")).triggered.connect(
+                    lambda: self.action.emit("lock_this"))
+                menu.addAction(T("Alle databases vergrendelen (Ctrl+L)", "Lock all databases (Ctrl+L)")).triggered.connect(
+                    lambda: self.action.emit("lock_all"))
+                button.setMenu(menu)
+                button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+                self._lock_menu = menu
+            else:
+                button.clicked.connect(lambda _=False, k=key: self.action.emit(k))
             rib.addWidget(button)
             self._buttons[key] = (button, icon)
         rib.addStretch(1)
@@ -499,10 +515,15 @@ class Ribbon(QWidget):
         """Pictogrammen opnieuw tekenen in de tekstkleur van het (nieuwe) thema."""
         for button, icon in self._buttons.values():
             button.setIcon(look.menu_icon(icon, 22, disabled=True))
+        for action in self._lock_menu.actions():
+            action.setIcon(look.menu_icon("lock"))
 
-    def set_vault_open(self, unlocked: bool) -> None:
+    def set_vault_open(self, unlocked: bool, any_unlocked: bool | None = None) -> None:
+        """``unlocked``: de database vooraan is open; ``any_unlocked``: er is minstens één database open
+        (Vergrendelen werkt dan ook vanaf een vergrendeld tabblad: "Alle databases")."""
         for key in self.VAULT_ACTIONS:
             self._buttons[key][0].setEnabled(unlocked)
+        self._buttons["lock"][0].setEnabled(unlocked if any_unlocked is None else any_unlocked)
 
     def set_settings_shown(self, shown: bool) -> None:
         self._buttons["settings"][0].setChecked(shown)
@@ -547,29 +568,8 @@ class VaultPage(QWidget):
         layout.setContentsMargins(16, 10, 16, 8)
         outer.addWidget(body, 1)
 
-        # Daaronder, links: de knoppen die je het meest gebruikt
+        # Nieuw / Groep / Generator / Vergrendelen staan in het lint (wens Neil 16-12-2026); hier alleen zoeken
         top = QHBoxLayout()
-        add = primary(QPushButton(T("＋ Nieuw", "＋ New")))
-        add.setToolTip("Ctrl+N")
-        add.clicked.connect(self.addRequested)
-        top.addWidget(add)
-        add_group = QPushButton(T("＋ Groep", "＋ Group"))
-        add_group.clicked.connect(lambda: self.groupAction.emit("new", self._current_group or self._root or ""))
-        top.addWidget(add_group)
-        gen = QPushButton(T("Generator", "Generator"))
-        gen.clicked.connect(self.generatorRequested)
-        top.addWidget(gen)
-        lock = QPushButton(T("Vergrendelen", "Lock"))
-        lock.setIcon(look.menu_icon("lock", 16))
-        self._lock_button = lock
-        lock_menu = QMenu(lock)
-        lock_menu.addAction(look.menu_icon("lock"), T("Deze database vergrendelen", "Lock this database")).triggered.connect(
-            self.lockRequested)
-        lock_menu.addAction(look.menu_icon("lock"), T("Alle databases vergrendelen (Ctrl+L)", "Lock all databases (Ctrl+L)")
-                            ).triggered.connect(self.lockAllRequested)
-        lock.setMenu(lock_menu)
-        top.addWidget(lock)
-        top.addSpacing(12)
         self.search = QLineEdit()
         self.search.setPlaceholderText(T("Zoeken in items en mappen… (Ctrl+F)", "Search items and folders… (Ctrl+F)"))
         self.search.setClearButtonEnabled(True)
@@ -691,10 +691,7 @@ class VaultPage(QWidget):
     # --- indeling ----------------------------------------------------------
 
     def refresh_icons(self) -> None:
-        """Pictogrammen opnieuw tekenen in de tekstkleur van het (nieuwe) thema."""
-        self._lock_button.setIcon(look.menu_icon("lock", 16))
-        for action in self._lock_button.menu().actions():
-            action.setIcon(look.menu_icon("lock"))
+        """Pictogrammen opnieuw tekenen in de tekstkleur van het (nieuwe) thema (de knoppen staan in het lint)."""
 
     def set_detail_position(self, position: str) -> None:
         """Waar de gegevens van het gekozen item staan: right, bottom of hidden."""
@@ -750,6 +747,10 @@ class VaultPage(QWidget):
 
     def current_group(self) -> str | None:
         return self._current_group
+
+    def new_group(self) -> None:
+        """Nieuwe groep in de map die open staat (knop Groep in het lint)."""
+        self.groupAction.emit("new", self._current_group or self._root or "")
 
     def _fill_tree(self):
         self.tree.blockSignals(True)

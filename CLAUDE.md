@@ -163,12 +163,14 @@ Android-app in één repo. Gestart 12-12-2026.
     werkgeheugen zolang de kluis open is.
 
 - **Hoofdvenster Windows (wens Neil 13-12-2026, aangepast 16-12-2026):** bovenaan het lint (`pages.Ribbon`, in het
-  hoofdvenster, ook op het begin- en ontgrendelscherm): Controle / Prullenbak / Noodblad | Importeren / Exporteren |
-  Instellingen / Afsluiten. **Niets met instellingen in het lint** (wens Neil): alles staat op de pagina Instellingen
+  hoofdvenster, ook op het begin- en ontgrendelscherm): Nieuw / Groep / Generator / Vergrendelen (menu: deze of alle) |
+  Controle / Prullenbak | Importeren / Exporteren | Instellingen / Afsluiten (wens Neil 16-12-2026). **Niets met
+  instellingen in het lint, ook het noodblad niet** (wens Neil): alles staat op de pagina Instellingen
   (`ui/settings_page.py`, tabbladen Uiterlijk / Beveiliging / Database / Browser / Algemeen zoals in IDP lite; geen knop
   Opslaan, elke wijziging geldt meteen; tabblad Database kiest de open database en heeft hoofdwachtwoord, Windows Hello,
-  apparaten, noodblad, favoriet). Daaronder de tabbladen van de databases, dan Nieuw / Groep / Generator / Vergrendelen en
-  zoeken. `VaultPage.refresh_icons()` tekent de pictogrammen opnieuw na een themawissel (daardoor waren ze in het
+  apparaten, noodblad, favoriet). Daaronder de tabbladen van de databases en het zoekveld. Vergrendelen blijft bruikbaar op een
+  vergrendeld tabblad zolang een andere database open is. Vensterformaat: `_restore_window`/`_save_window`
+  (`settings.window`), buiten de schermen = midden op het hoofdscherm. `VaultPage.refresh_icons()` tekent de pictogrammen opnieuw na een themawissel (daardoor waren ze in het
   lichte thema bijna onzichtbaar). Gegevens van het item: `settings.detail_position` right / bottom / hidden
   (`set_detail_position`, binnenste splitter `content`). Instellingen › Beveiliging gebruikt alleen keuzelijsten (geen
   getalvelden). Pijltjes van keuzelijsten en getalvelden zijn eigen afbeeldingen in de tekstkleur (`theme._arrow_files`,
