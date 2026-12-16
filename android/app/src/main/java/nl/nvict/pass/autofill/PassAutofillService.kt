@@ -37,14 +37,15 @@ class PassAutofillService : AutofillService() {
             return
         }
         val response = FillResponse.Builder()
-        val vault = Session.vault
-        if (vault != null) {
-            // Op een onversleutelde pagina (http) staat er niets direct klaar; kiezen kan nog wel via NVict Pass
+        val vaults = Session.vaults
+        if (vaults.isNotEmpty()) {
+            // Uit alle open databases (tabbladen). Op een onversleutelde pagina (http) staat er niets direct klaar;
+            // kiezen kan nog wel via NVict Pass
             val matches = if (form.insecure) emptyList()
-            else try { Matcher.find(vault.entries(), form) } catch (_: Exception) { emptyList() }
+            else vaults.flatMap { v -> try { Matcher.find(v.entries(), form) } catch (_: Exception) { emptyList() } }
             matches.take(MAX_DIRECT).forEach { entry -> response.addDataset(dataset(this, form, entry)) }
             response.addDataset(authDataset(form, AutofillActivity.MODE_PICK,
-                T("Zoeken in NVict Pass…", "Search in NVict Pass…"), vault.name))
+                T("Zoeken in NVict Pass…", "Search in NVict Pass…"), vaults.joinToString(", ") { it.name }))
         } else {
             response.addDataset(authDataset(form, AutofillActivity.MODE_PICK,
                 T("Ontgrendel NVict Pass", "Unlock NVict Pass"), T("om in te vullen", "to fill in")))

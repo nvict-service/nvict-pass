@@ -48,7 +48,6 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -73,6 +72,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import nl.nvict.pass.data.NewAttachment
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -142,7 +142,6 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
     var menu by remember { mutableStateOf(false) }
     var generator by remember { mutableStateOf(false) }
     var newGroup by remember { mutableStateOf(false) }
-    var switching by remember { mutableStateOf(false) }
     var groupMenu by remember { mutableStateOf<GroupItem?>(null) }
     var renaming by remember { mutableStateOf<GroupItem?>(null) }
     var moving by remember { mutableStateOf<GroupItem?>(null) }
@@ -177,6 +176,10 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
         state.entries.filter { it.groupUuid == currentId }
     }
     val items = ordered(found, look, state.usedAt)
+    // Zoeken vindt ook mappen (zoals op Windows); tik = map openen
+    val foundGroups = if (q.isEmpty()) emptyList() else state.groups
+        .filter { it.parent != null && it.name.lowercase(Locale.ROOT).contains(q) }
+        .sortedBy { it.path.lowercase(Locale.ROOT) }
 
     BackHandler { if (searching) { query = ""; tag = "" } else if (!vm.groupUp()) vm.lockVault() }
 
@@ -184,25 +187,20 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
 
     Scaffold(
         topBar = {
+          Column {
             TopAppBar(
-                title = {
-                    Row(Modifier.clickable { switching = true }, verticalAlignment = Alignment.CenterVertically) {
-                        Text(state.vaultName, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        Icon(Icons.Default.SwapHoriz, T("Andere database", "Other database"),
-                            modifier = Modifier.padding(start = 6.dp).size(20.dp), tint = MaterialTheme.colorScheme.primary)
-                    }
-                },
+                title = { Text(state.vaultName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
-                    IconButton(onClick = vm::lockVault) { Icon(Icons.Default.Lock, T("Vergrendelen", "Lock")) }
+                    LockButton(vm)
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, T("Menu", "Menu")) }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text(T("Nieuwe groep", "New group")) },
                                 leadingIcon = { Icon(Icons.Default.CreateNewFolder, null) },
                                 onClick = { menu = false; newGroup = true })
-                            DropdownMenuItem(text = { Text(T("Andere database", "Other database")) },
-                                leadingIcon = { Icon(Icons.Default.SwapHoriz, null) },
-                                onClick = { menu = false; switching = true })
+                            DropdownMenuItem(text = { Text(T("Database openen of maken…", "Open or create a database…")) },
+                                leadingIcon = { Icon(Icons.Default.Add, null) },
+                                onClick = { menu = false; vm.showStart() })
                             DropdownMenuItem(text = { Text(T("Sorteren", "Sort")) },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, null) },
                                 onClick = { menu = false; sorting = true })
@@ -226,6 +224,8 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
                     }
                 },
             )
+            DatabaseTabs(vm, state)
+          }
         },
         floatingActionButton = {
             FloatingActionButton(onClick = { vm.showEdit(null) }) { Icon(Icons.Default.Add, T("Nieuw item", "New item")) }
@@ -234,7 +234,7 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
         Column(Modifier.padding(padding).fillMaxSize()) {
             OutlinedTextField(
                 value = query, onValueChange = { query = it },
-                placeholder = { Text(T("Zoeken in alle groepen…", "Search all groups…")) },
+                placeholder = { Text(T("Zoeken in items en mappen…", "Search items and folders…")) },
                 leadingIcon = { Icon(Icons.Default.Search, null) },
                 trailingIcon = { if (searching) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, null) } },
                 singleLine = true,
@@ -275,7 +275,11 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
                 items(subgroups, key = { "g" + it.uuid }) { group ->
                     GroupCard(group, onClick = { vm.openGroup(group.uuid) }, onMenu = { groupMenu = group })
                 }
-                if (subgroups.isNotEmpty() && items.isNotEmpty()) {
+                items(foundGroups, key = { "f" + it.uuid }) { group ->
+                    GroupCard(group, onClick = { query = ""; tag = ""; vm.openGroup(group.uuid) }, onMenu = { groupMenu = group },
+                        subtitle = group.path.substringBeforeLast(" / ", "").ifEmpty { T("Alles", "All") } + " · " + countText(group))
+                }
+                if ((subgroups.isNotEmpty() || foundGroups.isNotEmpty()) && items.isNotEmpty()) {
                     item(key = "divider") { Spacer(Modifier.height(6.dp)) }
                 }
                 items(items, key = { "e" + it.uuid }) { item ->
@@ -283,7 +287,7 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
                         onClick = { vm.showDetail(item.uuid) },
                         onCopy = { vm.markUsed(item.uuid); copy(item.password, T("Wachtwoord", "Password")) })
                 }
-                if (subgroups.isEmpty() && items.isEmpty()) {
+                if (subgroups.isEmpty() && foundGroups.isEmpty() && items.isEmpty()) {
                     item(key = "empty") {
                         Text(
                             when {
@@ -338,7 +342,6 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
         GroupColorDialog(group.color, onPick = { vm.setGroupColor(group.uuid, it); coloring = null }, onClose = { coloring = null })
     }
     if (sorting) SortDialog(look.sort, onClose = { sorting = false })
-    if (switching) SwitchDatabaseDialog(vm, state, onClose = { switching = false })
     if (generator) GeneratorDialog(onClose = { generator = false }, onUse = null, onCopy = { copy(it, T("Wachtwoord", "Password")) })
 }
 
@@ -379,7 +382,7 @@ private fun Breadcrumb(groups: List<GroupItem>, current: UUID?, root: UUID?, onO
 }
 
 @Composable
-private fun GroupCard(group: GroupItem, onClick: () -> Unit, onMenu: () -> Unit) {
+private fun GroupCard(group: GroupItem, onClick: () -> Unit, onMenu: () -> Unit, subtitle: String? = null) {
     Card(
         Modifier.fillMaxWidth().clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)),
@@ -397,7 +400,8 @@ private fun GroupCard(group: GroupItem, onClick: () -> Unit, onMenu: () -> Unit)
             },
             headlineContent = { Text(group.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             supportingContent = {
-                Text(countText(group), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(subtitle ?: countText(group), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
             },
             trailingContent = {
                 IconButton(onClick = onMenu) { Icon(Icons.Default.MoreVert, T("Groep", "Group")) }
@@ -750,6 +754,24 @@ internal fun EditScreen(vm: MainViewModel, state: UiState, uuid: UUID?) {
         state.entries.flatMap { it.tags }.distinctBy { it.lowercase(Locale.ROOT) }.sortedBy { it.lowercase(Locale.ROOT) }
     }
     var pickingIcon by remember { mutableStateOf(false) }
+    // Bijlagen: bestaande (data = null) en nieuw gekozen bestanden; bewaard samen met Opslaan
+    val attachments = remember { mutableStateListOf<EditAttachment>().apply {
+        addAll(existing?.attachments?.map { EditAttachment(it.name, it.size, null) } ?: emptyList()) } }
+    var attachmentsChanged by remember { mutableStateOf(false) }
+    val attachLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { picked ->
+        picked.forEach { uri ->
+            vm.readAttachment(uri) { name, data ->
+                // zelfde naam: "naam (2).ext", zoals op Windows
+                var unique = name
+                var n = 2
+                val stem = name.substringBeforeLast('.', name)
+                val ext = if (name.contains('.')) "." + name.substringAfterLast('.') else ""
+                while (attachments.any { it.name.equals(unique, ignoreCase = true) }) unique = "$stem (${n++})$ext"
+                attachments.add(EditAttachment(unique, data.size, data))
+                attachmentsChanged = true
+            }
+        }
+    }
     val showIcon = LocalAppearance.current.icons == "keepass"
     var error by remember { mutableStateOf("") }
     var generator by remember { mutableStateOf(false) }
@@ -780,7 +802,8 @@ internal fun EditScreen(vm: MainViewModel, state: UiState, uuid: UUID?) {
             vm.save(uuid, title.trim(), username.trim(), password, fixedUrl, notes,
                 fields.map { it.copy(name = it.name.trim()) }, group, icon,
                 tagsText.split(',').map { it.trim() }.filter { it.isNotEmpty() },
-                Expiry(expires?.let { Instant.ofEpochMilli(it) }))
+                Expiry(expires?.let { Instant.ofEpochMilli(it) }),
+                if (attachmentsChanged || uuid == null) attachments.map { NewAttachment(it.name, it.data) } else null)
         }
     }
     Scaffold(
@@ -894,10 +917,25 @@ internal fun EditScreen(vm: MainViewModel, state: UiState, uuid: UUID?) {
                 Spacer(Modifier.width(6.dp))
                 Text(T("Veld toevoegen", "Add field"))
             }
-            if ((existing?.attachments?.size ?: 0) > 0) {
-                Text(T("Bijlagen blijven bewaard; toevoegen of verwijderen kan in KeePass of NVict Pass voor Windows.",
-                    "Attachments are kept; adding or removing them is possible in KeePass or NVict Pass for Windows."),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SectionTitle(T("Bijlagen", "Attachments"))
+            attachments.forEachIndexed { index, att ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.AttachFile, null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(att.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(sizeText(att.size) + if (att.data != null) T(" · nieuw", " · new") else "",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton(onClick = { attachments.removeAt(index); attachmentsChanged = true }) {
+                        Icon(Icons.Default.Delete, T("Bijlage verwijderen", "Remove attachment"))
+                    }
+                }
+            }
+            TextButton(onClick = { attachLauncher.launch(arrayOf("*/*")) }) {
+                Icon(Icons.Default.Add, null)
+                Spacer(Modifier.width(6.dp))
+                Text(T("Bijlage toevoegen (max. 20 MB)", "Add attachment (max. 20 MB)"))
             }
             ErrorText(error.ifEmpty { state.error })
         }
@@ -1002,41 +1040,6 @@ internal fun GroupPicker(title: String, groups: List<GroupItem>, selected: UUID?
 }
 
 /** Naar een andere database: favorieten en recente, of een ander bestand kiezen. */
-@Composable
-private fun SwitchDatabaseDialog(vm: MainViewModel, state: UiState, onClose: () -> Unit) {
-    val openLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        onClose()
-        uri?.let(vm::databaseChosen)
-    }
-    val others = state.recent.filter { it.uri != state.vaultUri }.sortedByDescending { it.favorite }
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text(T("Andere database", "Other database")) },
-        text = {
-            Column {
-                if (others.isEmpty()) {
-                    Text(T("Nog geen andere databases geopend.", "No other databases opened yet."),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                others.forEach { db ->
-                    ListItem(
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        leadingContent = { Logo(32) },
-                        headlineContent = { Text(db.name.ifBlank { T("Database", "Database") }, fontWeight = FontWeight.SemiBold) },
-                        supportingContent = { Text(if (db.favorite) T("★ Favoriet", "★ Favourite") else (Uri.parse(db.uri).authority ?: ""),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.clickable { onClose(); vm.switchTo(db.uri) },
-                    )
-                }
-                HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                ActionRow(Icons.Default.Folder, T("Ander bestand openen…", "Open another file…")) { openLauncher.launch(arrayOf("*/*")) }
-                ActionRow(Icons.Default.Add, T("Nieuwe database maken", "Create a new database")) { onClose(); vm.lockVault(); vm.showCreate() }
-            }
-        },
-        confirmButton = { TextButton(onClick = onClose) { Text(T("Sluiten", "Close")) } },
-    )
-}
-
 @Composable
 internal fun ActionRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, onClick: () -> Unit) {
     Row(
@@ -1149,3 +1152,6 @@ internal fun TrashScreen(vm: MainViewModel, state: UiState) {
         )
     }
 }
+
+/** Bijlage in het venster Bewerken; [data] = null is een bestaande bijlage die blijft zoals hij is. */
+internal class EditAttachment(val name: String, val size: Int, val data: ByteArray?)

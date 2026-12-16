@@ -31,6 +31,7 @@ import nl.nvict.pass.data.Storage
 import nl.nvict.pass.data.StorageException
 import nl.nvict.pass.data.T
 import nl.nvict.pass.data.TrashItem
+import nl.nvict.pass.data.NewAttachment
 import nl.nvict.pass.data.Vault
 import nl.nvict.pass.data.WrongKeyException
 import nl.nvict.pass.security.BiometricVault
@@ -52,8 +53,13 @@ sealed class Screen {
     data class History(val uuid: UUID) : Screen()
 }
 
+/** Een database als tabblad bovenaan; [unlocked] = nu open. */
+data class DbTab(val uri: String, val name: String, val unlocked: Boolean)
+
 data class UiState(
     val screen: Screen = Screen.Start,
+    /** Databases als tabbladen; [vaultUri] is het tabblad vooraan. */
+    val tabs: List<DbTab> = emptyList(),
     val recent: List<RecentDatabase> = emptyList(),
     val vaultName: String = "",
     val vaultUri: String = "",
@@ -79,25 +85,34 @@ data class UiState(
     val history: List<HistoryVersion> = emptyList(),
 )
 
+/** Grootste bijlage die je kunt toevoegen (gelijk aan Windows). */
+const val MAX_ATTACHMENT = 20 * 1024 * 1024
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val context get() = getApplication<Application>()
     val prefs = Prefs(app)
     private val _state = MutableStateFlow(UiState(recent = prefs.recent(), usedAt = prefs.usedAt()))
     val state: StateFlow<UiState> = _state
 
-    private val vault: Vault? get() = Session.vault
+    /** De database van het tabblad vooraan (null als dat tabblad vergrendeld is). */
+    private val vault: Vault? get() = _state.value.vaultUri.takeIf { it.isNotEmpty() }?.let { Session.get(it) }
     private var seenVersion = -1
+
+    /** Open map per tabblad, zodat je na het wisselen terugkomt waar je was. */
+    private val groupByTab = HashMap<String, UUID?>()
 
     /** Wordt door de activiteit gezet om biometrie te tonen (heeft een FragmentActivity nodig). */
     var biometricPrompt: ((cipher: Cipher, title: String, onSuccess: (Cipher) -> Unit) -> Unit)? = null
 
     init {
-        val open = vault
-        if (open != null) {
-            showOpened(open)
-        } else {
-            prefs.recent().firstOrNull()?.let { showUnlock(it.uri) }
+        // Tabbladen van de vorige keer, plus wat de invuldienst intussen heeft geopend
+        val tabs = (prefs.openTabs + Session.vaults.map { it.uri.toString() }).distinct().ifEmpty {
+            listOfNotNull(prefs.recent().firstOrNull()?.uri)
         }
+        val active = prefs.activeTab.takeIf { it in tabs } ?: tabs.firstOrNull()
+        update { copy(vaultUri = active ?: "") }
+        setTabs(tabs)
+        if (active != null) selectTab(active) else showStart()
         viewModelScope.launch {
             Session.version.collect { version ->
                 if (version == seenVersion) return@collect
@@ -113,8 +128,65 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearMessage() = update { copy(message = "") }
 
-    /** Iets anders (vergrendeltimer, invuldienst) heeft de database geopend, gewijzigd of gesloten. */
+    // ------------------------------------------------------------- tabbladen
+
+    private fun setTabs(uris: List<String>) {
+        val list = uris.distinct()
+        prefs.openTabs = list
+        update { copy(tabs = list.map { tabFor(it) }) }
+    }
+
+    private fun tabFor(uri: String): DbTab {
+        val open = Session.get(uri)
+        val name = open?.name?.ifBlank { null } ?: prefs.find(uri)?.name?.ifBlank { null }
+            ?: Vault.displayName(context, Uri.parse(uri)).removeSuffix(".kdbx")
+        return DbTab(uri, name, open != null)
+    }
+
+    private fun refreshTabs() = update { copy(tabs = tabs.map { tabFor(it.uri) }) }
+
+    /** Ander tabblad vooraan: de lijst van die database, of het ontgrendelscherm als hij op slot zit. */
+    fun selectTab(uri: String) {
+        val old = _state.value.vaultUri
+        if (old.isNotEmpty() && old != uri) groupByTab[old] = _state.value.currentGroup
+        prefs.activeTab = uri
+        Session.setActive(uri)
+        update { copy(vaultUri = uri, currentGroup = groupByTab[uri]) }
+        val open = Session.get(uri)
+        if (open != null) showOpened(open) else showUnlock(uri)
+    }
+
+    /** Tabblad sluiten: die database gaat op slot en verdwijnt uit de rij. */
+    fun closeTab(uri: String) {
+        val tabs = _state.value.tabs.map { it.uri }
+        val index = tabs.indexOf(uri)
+        if (Session.get(uri) != null) {
+            seenVersion = Session.version.value + 1
+            Session.close(context, uri)
+        }
+        groupByTab.remove(uri)
+        val rest = tabs.filter { it != uri }
+        setTabs(rest)
+        if (_state.value.vaultUri == uri) {
+            val next = rest.getOrNull(index.coerceAtMost(rest.lastIndex).coerceAtLeast(0))
+            if (next != null) selectTab(next) else {
+                update { copy(vaultUri = "", vaultName = "", entries = emptyList(), groups = emptyList(), currentGroup = null) }
+                Session.setActive(null)
+                showStart()
+            }
+        }
+    }
+
+    /** Iets anders (vergrendeltimer, invuldienst) heeft een database geopend, gewijzigd of gesloten. */
     private fun syncWithSession() {
+        // Een database die de invuldienst heeft geopend, krijgt ook een tabblad
+        val known = _state.value.tabs.map { it.uri }
+        val extra = Session.vaults.map { it.uri.toString() }.filter { it !in known }
+        if (extra.isNotEmpty()) setTabs(known + extra) else refreshTabs()
+        if (_state.value.vaultUri.isEmpty() && extra.isNotEmpty()) {
+            selectTab(extra.first())
+            return
+        }
         val open = vault
         val screen = _state.value.screen
         when {
@@ -206,15 +278,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         switchTo(uri.toString())
     }
 
-    /** Naar een andere database: de open database wordt eerst vergrendeld. */
+    /** Een database openen in een tabblad (een nieuw tabblad, of het bestaande als hij er al staat). De andere
+     *  databases blijven open. */
     fun switchTo(uri: String) {
-        if (vault?.uri?.toString() == uri) {
-            showEntries()
-            return
-        }
-        closeSession()
-        update { copy(currentGroup = null) }
-        showUnlock(uri)
+        val tabs = _state.value.tabs.map { it.uri }
+        if (uri !in tabs) setTabs(tabs + uri)
+        selectTab(uri)
     }
 
     fun setFavorite(uri: String, favorite: Boolean) {
@@ -342,8 +411,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun onOpened(opened: Vault, keyfileUri: String, useBiometric: Boolean) {
-        prefs.remember(RecentDatabase(opened.uri.toString(), opened.name, keyfileUri, useBiometric))
+        val uri = opened.uri.toString()
+        prefs.remember(RecentDatabase(uri, opened.name, keyfileUri, useBiometric))
+        seenVersion = Session.version.value + 1
         Session.open(context, opened)
+        val tabs = _state.value.tabs.map { it.uri }
+        setTabs(if (uri in tabs) tabs else tabs + uri)
+        prefs.activeTab = uri
+        update { copy(vaultUri = uri) }
         showOpened(opened)
     }
 
@@ -352,6 +427,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             copy(screen = Screen.Entries, vaultName = opened.name, vaultUri = opened.uri.toString(),
                 entries = opened.entries(), groups = opened.groups(), trash = opened.trash(), recent = prefs.recent(), error = "")
         }
+        refreshTabs()
     }
 
     // ------------------------------------------------------------- nieuwe database
@@ -368,7 +444,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val secret = Secret(password, keyfile)
             val created = Vault.create(context, target, name, secret)
             withContext(Dispatchers.Main) {
-                closeSession()
                 update { copy(currentGroup = null) }
                 onOpened(created, keyfileTarget?.toString() ?: "", useBiometric)
                 if (useBiometric && BiometricVault.available(context)) enrollBiometric(target.toString(), secret)
@@ -382,11 +457,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun save(uuid: UUID?, title: String, username: String, password: String, url: String,
              notes: String, fields: List<CustomField>, group: UUID?, icon: Int? = null,
-             tags: List<String> = emptyList(), expiry: Expiry? = null) {
+             tags: List<String> = emptyList(), expiry: Expiry? = null, attachments: List<NewAttachment>? = null) {
         val v = vault ?: return
         runBusy(T("Opslaan…", "Saving…")) {
-            val id = if (uuid == null) v.add(group, title, username, password, url, notes, fields, icon ?: 0, tags, expiry?.at)
-            else { v.update(uuid, title, username, password, url, notes, fields, group, icon, tags, expiry); uuid }
+            val id = if (uuid == null) v.add(group, title, username, password, url, notes, fields, icon ?: 0, tags, expiry?.at,
+                attachments ?: emptyList())
+            else { v.update(uuid, title, username, password, url, notes, fields, group, icon, tags, expiry, attachments); uuid }
             withContext(Dispatchers.Main) {
                 refreshLists(v)
                 update { copy(screen = Screen.Detail(id), message = T("Opgeslagen.", "Saved.")) }
@@ -594,11 +670,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         Session.changed()
     }
 
-    /** Database sluiten zonder dat [syncWithSession] er nog op reageert (wij kiezen zelf het volgende scherm). */
+    /** Database van het tabblad vooraan sluiten zonder dat [syncWithSession] er nog op reageert (wij kiezen zelf het
+     *  volgende scherm). */
     private fun closeSession() {
-        if (vault == null) return
+        val uri = _state.value.vaultUri
+        if (uri.isEmpty() || Session.get(uri) == null) return
         seenVersion = Session.version.value + 1
-        Session.close(context)
+        Session.close(context, uri)
+        refreshTabs()
     }
 
     // ------------------------------------------------------------- bijlagen
@@ -620,6 +699,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Bijlage opslaan op een plek die de gebruiker kiest. */
+    /** Bestand lezen om als bijlage toe te voegen (venster Bewerken); hooguit [MAX_ATTACHMENT] bytes. */
+    fun readAttachment(uri: Uri, onRead: (String, ByteArray) -> Unit) {
+        runBusy(T("Bijlage lezen…", "Reading attachment…")) {
+            val name = Vault.displayName(context, uri).ifBlank { "bijlage" }
+            val data = Storage.read(context, uri)
+            if (data.size > MAX_ATTACHMENT) {
+                throw StorageException(T("$name is groter dan 20 MB en kan niet als bijlage worden toegevoegd.",
+                    "$name is larger than 20 MB and cannot be added as an attachment."))
+            }
+            withContext(Dispatchers.Main) { onRead(name, data) }
+        }
+    }
+
     fun saveAttachment(entry: UUID, name: String, target: Uri) {
         val v = vault ?: return
         runBusy(T("Opslaan…", "Saving…")) {
@@ -699,12 +791,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------- vergrendelen
 
+    /** Alleen de database vooraan vergrendelen. */
     fun lockVault() {
-        val uri = vault?.uri?.toString() ?: _state.value.vaultUri
+        val uri = _state.value.vaultUri
         closeSession()
+        groupByTab.remove(uri)
         update { copy(entries = emptyList(), groups = emptyList(), vaultName = "", currentGroup = null) }
         if (uri.isNotEmpty()) showUnlock(uri) else showStart()
     }
+
+    /** Alle open databases vergrendelen. */
+    fun lockAll() {
+        val uri = _state.value.vaultUri
+        seenVersion = Session.version.value + 1
+        Session.close(context)
+        groupByTab.clear()
+        update { copy(entries = emptyList(), groups = emptyList(), vaultName = "", currentGroup = null) }
+        refreshTabs()
+        if (uri.isNotEmpty()) showUnlock(uri) else showStart()
+    }
+
+    /** Aantal open databases (voor het menu Vergrendelen). */
+    fun openCount(): Int = Session.vaults.size
 
     /** Terug in beeld: kijken of een ander apparaat iets heeft gewijzigd. */
     fun onForeground() {

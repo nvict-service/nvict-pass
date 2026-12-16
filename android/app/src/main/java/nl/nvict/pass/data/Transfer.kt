@@ -72,7 +72,7 @@ object Transfer {
     }
 
     fun parseCsv(raw: String): ParseResult {
-        val text = raw.removePrefix("﻿")
+        val text = raw.removePrefix("\uFEFF")
         if (text.isBlank()) throw ImportException(T("Het bestand is leeg.", "The file is empty."))
         val rows = readCsv(text)
         val header = rows.first().map(::norm)

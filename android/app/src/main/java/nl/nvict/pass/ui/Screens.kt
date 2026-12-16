@@ -75,6 +75,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material3.Tab
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -132,8 +135,14 @@ fun App(vm: MainViewModel, onCopy: (String, String) -> Int) {
     Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
         Box(Modifier.padding(padding).fillMaxSize().imePadding()) {
             when (val screen = state.screen) {
-                Screen.Start -> StartScreen(vm, state)
-                is Screen.Unlock -> UnlockScreen(vm, state, screen.uri)
+                Screen.Start -> Column(Modifier.fillMaxSize()) {
+                    DatabaseTabs(vm, state)
+                    Box(Modifier.weight(1f)) { StartScreen(vm, state) }
+                }
+                is Screen.Unlock -> Column(Modifier.fillMaxSize()) {
+                    DatabaseTabs(vm, state)
+                    Box(Modifier.weight(1f)) { UnlockScreen(vm, state, screen.uri) }
+                }
                 Screen.Create -> CreateScreen(vm, state)
                 Screen.Entries -> {
                     EntriesScreen(vm, state, onCopy)
@@ -249,6 +258,8 @@ private fun StartScreen(vm: MainViewModel, state: UiState) {
     val openLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(vm::databaseChosen)
     }
+    // Via + geopend terwijl er al tabbladen zijn: terug = naar het tabblad vooraan
+    if (state.vaultUri.isNotEmpty() && state.tabs.any { it.uri == state.vaultUri }) BackHandler { vm.selectTab(state.vaultUri) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -667,6 +678,10 @@ private fun SettingsScreen(vm: MainViewModel, state: UiState) {
         autofillOn = AutofillSetup.isEnabled(context)
         onPauseOrDispose { }
     }
+    // Tabbladen zoals in IDP lite en NVict Pass voor Windows; elke wijziging geldt meteen
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val tabs = listOf(T("Invullen", "Autofill"), T("Beveiliging", "Security"), T("Uiterlijk", "Appearance"),
+        T("Database", "Database"), T("Algemeen", "General"))
     BackHandler { vm.showEntries() }
     Scaffold(
         topBar = {
@@ -676,17 +691,29 @@ private fun SettingsScreen(vm: MainViewModel, state: UiState) {
             )
         },
     ) { padding ->
+      Column(Modifier.padding(padding).fillMaxSize()) {
+        ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
+            tabs.forEachIndexed { index, title ->
+                Tab(selected = tab == index, onClick = { tab = index }, text = { Text(title) },
+                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         Column(
-            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            Modifier.fillMaxSize().verticalScroll(remember(tab) { androidx.compose.foundation.ScrollState(0) }).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+          when (tab) {
+           0 -> {
             SectionTitle(T("Inloggegevens invullen", "Fill in login details"),
                 T("NVict Pass vult inlogvelden in apps en browsers in en biedt aan nieuwe inloggegevens op te slaan. " +
                     "Zet daarvoor NVict Pass aan als invuldienst van Android.\n\n" +
-                    "In Chrome ook: Chrome › Instellingen › Automatisch invullen-services › Automatisch invullen via een andere service.",
+                    "In Chrome ook: Chrome › Instellingen › Automatisch invullen-services › Automatisch invullen via een andere service.\n\n" +
+                    "Met meer databases open (tabbladen) vult NVict Pass in uit al die databases; nieuwe inloggegevens komen in de database vooraan.",
                     "NVict Pass fills login fields in apps and browsers and offers to save new login details. " +
                         "To do so, turn on NVict Pass as the Android autofill service.\n\n" +
-                        "In Chrome also: Chrome › Settings › Autofill services › Autofill using another service."))
+                        "In Chrome also: Chrome › Settings › Autofill services › Autofill using another service.\n\n" +
+                        "With several databases open (tabs) NVict Pass fills in from all of them; new login details go to the database in front."))
             if (autofillOn) {
                 Text(T("✓ Invuldienst ingeschakeld", "✓ Autofill service enabled"), color = NVictColors.Success, fontWeight = FontWeight.SemiBold)
             } else {
@@ -713,8 +740,8 @@ private fun SettingsScreen(vm: MainViewModel, state: UiState) {
                             "In the screen that opens, turn on NVict Pass under 'Passwords, passkeys and accounts'. " +
                             "This needs Android 14 or newer."))
             }
-
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+           }
+           1 -> {
             SectionTitle(T("Beveiliging", "Security"))
             Text(T("Vergrendelen na ", "Lock after ") +
                 (if (autolock == 0) T("direct", "immediately") else "$autolock min") +
@@ -748,12 +775,46 @@ private fun SettingsScreen(vm: MainViewModel, state: UiState) {
                 T("Handig om een wachtwoord over te typen op een ander apparaat.", "Handy for typing a password on another device.")) { on ->
                 Look.update { copy(keepScreenOn = on) }
             }
-
+           }
+           2 -> AppearanceSection()
+           3 -> {
+            SectionTitle(T("Deze database", "This database"))
+            Text(state.vaultName, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()
+                .clickable { vm.setFavorite(state.vaultUri, !favorite) }) {
+                Text(T("Favoriet op het beginscherm", "Favourite on the start screen"), modifier = Modifier.weight(1f))
+                Switch(checked = favorite, onCheckedChange = { vm.setFavorite(state.vaultUri, it) })
+            }
+            OutlinedButton(onClick = vm::showChangePassword, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Key, null)
+                Spacer(Modifier.width(8.dp))
+                Text(T("Hoofdwachtwoord wijzigen", "Change master password"))
+            }
+            OutlinedButton(onClick = {
+                val activity = context as? Activity ?: return@OutlinedButton
+                val recent = state.recent.firstOrNull { it.uri == state.vaultUri }
+                val uri = Uri.parse(state.vaultUri)
+                val location = Vault.displayName(context, uri) + " (" + (uri.authority ?: "") + ")"
+                val keyName = recent?.keyfileUri?.takeIf { it.isNotEmpty() }?.let { Vault.displayName(context, Uri.parse(it)) }
+                EmergencySheet.print(activity, EmergencySheet.html(state.vaultName, location, keyName, null))
+            }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Print, null)
+                Spacer(Modifier.width(8.dp))
+                Text(T("Noodblad afdrukken", "Print emergency sheet"))
+            }
+            OutlinedButton(onClick = { importLauncher.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "application/octet-stream")) },
+                modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.FileDownload, null)
+                Spacer(Modifier.width(8.dp))
+                Text(T("Importeren uit CSV (Chrome, Edge, Firefox, Bitwarden…)", "Import from CSV (Chrome, Edge, Firefox, Bitwarden…)"))
+            }
+            OutlinedButton(onClick = { confirmExport = true }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.FileUpload, null)
+                Spacer(Modifier.width(8.dp))
+                Text(T("Exporteren naar CSV", "Export to CSV"))
+            }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            AppearanceSection()
-
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            SectionTitle(T("Automatische back-up", "Automatic backup"),
+            SectionTitle(T("Alle databases: automatische back-up", "All databases: automatic backup"),
                 T("Na elke wijziging een kopie van de database in een map naar keuze (bijvoorbeeld in de app van je NAS of cloud). " +
                     "Eén bestand per dag, de laatste 10 blijven staan. Openen met hetzelfde hoofdwachtwoord.",
                     "After every change a copy of the database in a folder of your choice (for example in your NAS or cloud app). " +
@@ -776,33 +837,8 @@ private fun SettingsScreen(vm: MainViewModel, state: UiState) {
                 }
                 if (backupFolder.isNotEmpty()) TextButton(onClick = { vm.setAutoBackupFolder(null); backupFolder = "" }) { Text(T("Uitzetten", "Turn off")) }
             }
-
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            SectionTitle(T("Deze database", "This database"))
-            Text(state.vaultName, fontWeight = FontWeight.SemiBold)
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()
-                .clickable { vm.setFavorite(state.vaultUri, !favorite) }) {
-                Text(T("Favoriet op het beginscherm", "Favourite on the start screen"), modifier = Modifier.weight(1f))
-                Switch(checked = favorite, onCheckedChange = { vm.setFavorite(state.vaultUri, it) })
-            }
-            OutlinedButton(onClick = vm::showChangePassword, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.Key, null)
-                Spacer(Modifier.width(8.dp))
-                Text(T("Hoofdwachtwoord wijzigen", "Change master password"))
-            }
-            OutlinedButton(onClick = { importLauncher.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "application/octet-stream")) },
-                modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.FileDownload, null)
-                Spacer(Modifier.width(8.dp))
-                Text(T("Importeren uit CSV (Chrome, Edge, Firefox, Bitwarden…)", "Import from CSV (Chrome, Edge, Firefox, Bitwarden…)"))
-            }
-            OutlinedButton(onClick = { confirmExport = true }, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.FileUpload, null)
-                Spacer(Modifier.width(8.dp))
-                Text(T("Exporteren naar CSV", "Export to CSV"))
-            }
-
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+           }
+           else -> {
             Text("NVict Pass ${nl.nvict.pass.BuildConfig.VERSION_NAME}", fontWeight = FontWeight.SemiBold)
             Text("Open source (GPL-3.0) · www.nvict.nl", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row {
@@ -811,7 +847,10 @@ private fun SettingsScreen(vm: MainViewModel, state: UiState) {
                 }
                 TextButton(onClick = { openUrl(context, LEGAL_URL + "disclaimer.html") }) { Text("Disclaimer") }
             }
+           }
+          }
         }
+      }
     }
     if (confirmExport) {
         AlertDialog(

@@ -152,13 +152,13 @@ class PasskeyActivity : FragmentActivity() {
     @Composable
     private fun Content() {
         val version by Session.version.collectAsState()
-        val vault = remember(version) { Session.vault }
+        val vaults = remember(version) { Session.vaults }
         val problem = fatal
         when {
             problem != null -> Problem(problem)
-            vault == null -> unlock.Pane(onCancel = ::cancel)
-            mode == MODE_CREATE -> CreatePane(vault)
-            else -> GetPane(vault)
+            vaults.isEmpty() -> unlock.Pane(onCancel = ::cancel)
+            mode == MODE_CREATE -> CreatePane(vaults.first())   // nieuwe passkey: in de database vooraan
+            else -> GetPane(vaults)
         }
         if (busy.value) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -257,11 +257,13 @@ class PasskeyActivity : FragmentActivity() {
     // ------------------------------------------------------------- aanmelden
 
     @Composable
-    private fun GetPane(vault: Vault) {
+    private fun GetPane(vaults: List<Vault>) {
         val c = caller ?: return
-        val info = remember(vault) {
+        // Elke passkey hoort bij één database; aanmelden en "app vertrouwen" gaan naar die database
+        val owners = remember(vaults) { vaults.flatMap { v -> v.passkeys().map { it.entryUuid to v } }.toMap() }
+        val info = remember(vaults) {
             try {
-                val (rpId, found) = Passkeys.matching(requestJson, host(), vault.passkeys())
+                val (rpId, found) = Passkeys.matching(requestJson, host(), vaults.flatMap { it.passkeys() })
                 Triple(rpId, found, null as String?)
             } catch (e: Exception) {
                 Triple("", emptyList<Passkeys.Stored>(), e.message ?: e.javaClass.simpleName)
@@ -272,7 +274,8 @@ class PasskeyActivity : FragmentActivity() {
         var confirming by remember { mutableStateOf<Passkeys.Stored?>(null) }
         val direct = entryId?.let { id -> found.firstOrNull { it.entryUuid == id } }
         LaunchedEffect(direct) {
-            if (direct != null) {
+            val vault = direct?.let { owners[it.entryUuid] }
+            if (direct != null && vault != null) {
                 if (c.isBrowser || c.appId in vault.passkeyApps(direct.entryUuid)) use(vault, rpId, direct, rememberApp = false)
                 else confirming = direct
             }
@@ -288,8 +291,11 @@ class PasskeyActivity : FragmentActivity() {
             }
             if (!c.isBrowser) AppWarning(c, rpId)
             Text(T("Kies met welke passkey je wilt aanmelden:", "Choose which passkey to sign in with:"))
-            val items = remember(vault, found) { found.associateWith { p -> vault.entries().firstOrNull { it.uuid == p.entryUuid } } }
+            val items = remember(owners, found) {
+                found.associateWith { p -> owners[p.entryUuid]?.entries()?.firstOrNull { it.uuid == p.entryUuid } }
+            }
             found.forEach { p ->
+                val vault = owners[p.entryUuid] ?: return@forEach
                 PasskeyRow(p, items[p]) {
                     if (c.isBrowser || c.appId in vault.passkeyApps(p.entryUuid)) use(vault, rpId, p, rememberApp = false)
                     else confirming = p
@@ -311,7 +317,7 @@ class PasskeyActivity : FragmentActivity() {
                             "whether this app really belongs to $rpId. Only continue if you trust this app; NVict Pass remembers " +
                             "your choice for this passkey."))
                 },
-                confirmButton = { TextButton(onClick = { confirming = null; use(vault, rpId, p, rememberApp = true) }) {
+                confirmButton = { TextButton(onClick = { confirming = null; owners[p.entryUuid]?.let { use(it, rpId, p, rememberApp = true) } }) {
                     Text(T("Vertrouwen en aanmelden", "Trust and sign in")) } },
                 dismissButton = { TextButton(onClick = { confirming = null }) { Text(T("Annuleren", "Cancel")) } },
             )

@@ -72,17 +72,17 @@ jobs:
         run: |
           mkdir -p out
           if [ "$SIGNED" = "true" ]; then
-            cp app/build/outputs/apk/release/*.apk "out/NVictPass-1.0.${BUILD_NUMBER}.apk"
-            cp app/build/outputs/bundle/release/*.aab "out/NVictPass-1.0.${BUILD_NUMBER}.aab"
+            cp app/build/outputs/apk/release/*.apk "out/NVictPass-1.1.${BUILD_NUMBER}.apk"
+            cp app/build/outputs/bundle/release/*.aab "out/NVictPass-1.1.${BUILD_NUMBER}.aab"
           else
-            cp app/build/outputs/apk/debug/*.apk "out/NVictPass-1.0.${BUILD_NUMBER}-test.apk"
+            cp app/build/outputs/apk/debug/*.apk "out/NVictPass-1.1.${BUILD_NUMBER}-test.apk"
           fi
           ls -l out
 
       - name: Artifact
         uses: actions/upload-artifact@v5
         with:
-          name: NVictPass-android-1.0.${{ github.run_number }}
+          name: NVictPass-android-1.1.${{ github.run_number }}
           path: android/out/*
 
       - name: Release op GitHub
@@ -92,14 +92,14 @@ jobs:
           NOTES: ${{ github.event.head_commit.message }}
         run: |
           if [ "$SIGNED" = "true" ]; then
-            gh release create "android-v1.0.${BUILD_NUMBER}" out/*.apk \
+            gh release create "android-v1.1.${BUILD_NUMBER}" out/*.apk \
               --target "${{ github.sha }}" \
-              --title "NVict Pass Android 1.0.${BUILD_NUMBER}" \
+              --title "NVict Pass Android 1.1.${BUILD_NUMBER}" \
               --notes "${NOTES:-Handmatige build}"
           else
-            gh release create "android-test-1.0.${BUILD_NUMBER}" out/*.apk --prerelease \
+            gh release create "android-test-1.1.${BUILD_NUMBER}" out/*.apk --prerelease \
               --target "${{ github.sha }}" \
-              --title "NVict Pass Android 1.0.${BUILD_NUMBER} (testversie)" \
+              --title "NVict Pass Android 1.1.${BUILD_NUMBER} (testversie)" \
               --notes "Testversie (debug-ondertekend). ${NOTES:-}"
           fi
 
@@ -124,5 +124,5 @@ jobs:
           releaseFiles: android/out/*.aab
           track: internal
           status: completed
-          releaseName: 1.0.${{ github.run_number }}
+          releaseName: 1.1.${{ github.run_number }}
           whatsNewDirectory: android/distribution/whatsnew

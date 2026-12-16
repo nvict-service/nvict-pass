@@ -43,8 +43,8 @@ class PasskeyService : CredentialProviderService() {
         val entries = mutableListOf<CredentialEntry>()
         val caller = request.callingAppInfo?.let { info -> try { Caller.resolve(this, info) } catch (_: Exception) { null } }
         for (option in request.beginGetCredentialOptions.filterIsInstance<BeginGetPublicKeyCredentialOption>()) {
-            val vault = Session.vault
-            if (vault == null) {
+            val vaults = Session.vaults
+            if (vaults.isEmpty()) {
                 // Kluis op slot: één regel om te ontgrendelen; daarna kiest het scherm de passkey
                 entries += PublicKeyCredentialEntry(
                     context = this,
@@ -57,7 +57,8 @@ class PasskeyService : CredentialProviderService() {
             }
             val found = try {
                 val rpHost = caller?.webHost ?: org.json.JSONObject(option.requestJson).optString("rpId")
-                Passkeys.matching(option.requestJson, rpHost, vault.passkeys()).second
+                // Uit alle open databases (tabbladen)
+                Passkeys.matching(option.requestJson, rpHost, vaults.flatMap { it.passkeys() }).second
             } catch (_: Exception) {
                 emptyList()
             }

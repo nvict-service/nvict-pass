@@ -36,7 +36,7 @@ Android-app in één repo. Gestart 12-12-2026.
 ## Android
 
 - `.github/workflows/android.yml`, alleen bij wijzigingen in `android/`: tests, APK + AAB, ondertekend met
-  `signing/nvict-pass.jks` (alias `nvict-pass`) → release `android-v1.0.<run>`. (Testversies 1.0.2/1.0.3 waren
+  `signing/nvict-pass.jks` (alias `nvict-pass`) → release `android-v1.1.<run>` (versionName `1.1.<run>` sinds de gelijktrekking met Windows 1.1.0, keuze Neil 16-12-2026). (Testversies 1.0.2/1.0.3 waren
   debug-ondertekend; die eerst verwijderen.) Met `PLAY_SERVICE_ACCOUNT_JSON` gaat de AAB naar de interne test van Google Play.
   Details: `android/LEESMIJ.md`, Play-teksten: `android/distribution/play-store/PLAY-STORE.md`.
 - `androidx.fragment` 1.8.5 expliciet: zonder dat crasht de app bij de bestandskiezer (biometric 1.1.0 trekt
@@ -89,6 +89,16 @@ Android-app in één repo. Gestart 12-12-2026.
   `browser_vault()` (tabblad vooraan, anders de eerste open); `get-logins`/`passkeys-get` zoeken in alle ontgrendelde
   databases waarmee de browser gekoppeld is (groep "<database> / …" als er meer zijn), `set-login` zoekt het item in elke
   gekoppelde database. Favorieten (`favorite` in de recente lijst) staan nog op het beginscherm.
+- **Android gelijk met Windows 1.1.0** (wens Neil 16-12-2026, "Alles"): `Session` houdt meerdere databases open
+  (per adres; `vault` = tabblad vooraan, `vaults` = alle, `get(uri)`, `close(context, uri)` = één, `close(context)` = alle).
+  Tabbladen bovenaan (`ui/Tabs.kt`, `DatabaseTabs`; tik op het actieve tabblad = Vergrendelen / Tabblad sluiten; + =
+  beginscherm), onthouden in `Prefs.openTabs/activeTab`. Knop Vergrendelen: met meer open een menu deze / alle
+  (`LockButton`). Invuldienst en passkeys zoeken in alle open databases; bijwerken/gebruiken in de database van het
+  item, nieuw opslaan in de database vooraan. Instellingen in tabbladen Invullen / Beveiliging / Uiterlijk / Database
+  (met noodblad) / Algemeen. Zoeken vindt mappen. Bijlagen toevoegen/verwijderen in Bewerken (`Vault.NewAttachment`,
+  max. 20 MB, ongebruikte inhoud gaat uit het bestand). Op de emulator nagelopen (16-12-2026): twee tabbladen,
+  wisselen, deze vergrendelen, zoeken naar een map, tabbladen na herstart, bijlage toevoegen en weghalen (gecontroleerd
+  met pykeepass). Niet op een echt toestel; invullen en passkeys met meer databases niet getest.
 - **Zoeken** (wens Neil 16-12-2026) vindt ook mappen (bovenaan, `_GROUP_PREFIX`; klik = map openen), alleen in de database
   van het tabblad vooraan.
 - **Hoofdwachtwoord nooit meer vragen**: `hello_days`/`biometricDays` = 0.
@@ -195,6 +205,11 @@ Android-app in één repo. Gestart 12-12-2026.
 - **KeePassHttp** (vraag Neil 13-12-2026): wordt niet ondersteund. De instellingen die KeePassHttp in de database zette
   (item "KeePassHttp Settings", veld "KeePassHttp Settings" per item) blijven staan maar worden niet gebruikt; de
   browserkoppeling loopt via KeePassXC-Browser en kiest op het adres van het item.
+
+## Wenslijst (nog niet gebouwd)
+
+- Windows: de knop **Afsluiten** in het lint vraagt eerst of NVict Pass echt helemaal moet afsluiten (daarna werkt
+  invullen in de browser niet meer tot het programma weer draait). Wens Neil 16-12-2026.
 
 ## Huisstijl
 

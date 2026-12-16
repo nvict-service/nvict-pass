@@ -167,10 +167,8 @@ class QuickUnlock(
                 Session.lock.withLock {
                     val opened = Vault.open(activity, Uri.parse(db.uri), secret())
                     prefs.remember(db.copy(name = opened.name))
-                    withContext(Dispatchers.Main) {
-                        Session.vault?.let { Session.close(activity) }
-                        Session.open(activity, opened)
-                    }
+                    // Naast de andere open databases (tabbladen); de app krijgt er vanzelf een tabblad bij
+                    withContext(Dispatchers.Main) { Session.open(activity, opened) }
                 }
             } catch (e: WrongKeyException) {
                 error.value = T("Het hoofdwachtwoord of het sleutelbestand klopt niet.", "The master password or key file is not correct.")

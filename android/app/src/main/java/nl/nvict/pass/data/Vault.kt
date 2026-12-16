@@ -13,6 +13,9 @@ import app.keemobile.kotpass.database.decode
 import app.keemobile.kotpass.database.encode
 import app.keemobile.kotpass.database.header.KdfParameters
 import app.keemobile.kotpass.database.modifiers.binaries
+import app.keemobile.kotpass.database.modifiers.modifyBinaries
+import app.keemobile.kotpass.models.BinaryData
+import app.keemobile.kotpass.models.BinaryReference
 import app.keemobile.kotpass.database.modifiers.modifyContent
 import app.keemobile.kotpass.database.modifiers.modifyCredentials
 import app.keemobile.kotpass.database.modifiers.modifyEntry
@@ -67,6 +70,9 @@ data class CustomField(val name: String, val value: String, val protected: Boole
 
 /** Een bijlage van een item (de inhoud haal je op met [Vault.attachment]). */
 data class AttachmentInfo(val name: String, val size: Int, val hash: String)
+
+/** Bijlage bij bewaren in het venster Bewerken: [data] = null houdt de bestaande bijlage [name] van het item. */
+class NewAttachment(val name: String, val data: ByteArray? = null)
 
 data class EntryItem(
     val uuid: UUID,
@@ -236,11 +242,13 @@ class Vault private constructor(
 
     fun add(group: UUID?, title: String, username: String, password: String, url: String,
             notes: String = "", fields: List<CustomField> = emptyList(), icon: Int = 0,
-            tags: List<String> = emptyList(), expires: Instant? = null): UUID {
+            tags: List<String> = emptyList(), expires: Instant? = null,
+            attachments: List<NewAttachment> = emptyList()): UUID {
         val target = group?.takeIf { findGroup(it) != null } ?: rootUuid
         val now = Instant.now()
         val entry = Entry(uuid = UUID.randomUUID(), fields = buildFields(title, username, password, url, notes, fields),
-            tags = cleanTags(tags), times = TimeData.create(now).copy(expiryTime = expires, expires = expires != null))
+            tags = cleanTags(tags), times = TimeData.create(now).copy(expiryTime = expires, expires = expires != null),
+            binaries = attachmentRefs(emptyList(), attachments))
             .withIcon(icon)
         db = db.modifyGroup(target) { copy(entries = entries + entry) }
         save()
@@ -253,18 +261,21 @@ class Vault private constructor(
      */
     fun update(uuid: UUID, title: String, username: String, password: String, url: String,
                notes: String, fields: List<CustomField>, group: UUID?, icon: Int? = null,
-               tags: List<String>? = null, expiry: Expiry? = null) {
+               tags: List<String>? = null, expiry: Expiry? = null, attachments: List<NewAttachment>? = null) {
         val current = get(uuid) ?: throw StorageException(T("Dit item bestaat niet meer.", "This item no longer exists."))
         val iconChanged = icon != null && icon in ICONS.indices && (icon != current.icon || current.customIcon != null)
         val newTags = tags?.let(::cleanTags) ?: current.tags
         val expiryChanged = expiry != null && expiry.at?.epochSecond?.div(60) != current.expires?.epochSecond?.div(60)
         val changed = current.title != title || current.username != username || current.password != password ||
             current.url != url || current.notes != notes || current.fields != fields || iconChanged ||
-            newTags != current.tags || expiryChanged
+            newTags != current.tags || expiryChanged ||
+            (attachments != null && (attachments.map { it.name } != current.attachments.map { it.name } || attachments.any { it.data != null }))
         val moved = group != null && group != current.groupUuid && findGroup(group) != null
         if (!changed && !moved) return
         if (changed) {
             val now = Instant.now()
+            // Eerst de nieuwe bijlagen in de database zetten; editEntry hieronder werkt op die nieuwe database
+            val newBinaries = attachments?.let { attachmentRefs(findEntry(uuid)?.binaries ?: emptyList(), it) }
             db = db.editEntry(uuid) {
                 withHistory {
                     val base = (times ?: TimeData.create(now)).copy(lastModificationTime = now, lastAccessTime = now)
@@ -274,13 +285,25 @@ class Vault private constructor(
                             this.fields.entries.filter { Passkeys.isPasskeyField(it.key) }.associate { it.key to it.value }),
                         tags = newTags,
                         times = if (expiryChanged) base.copy(expiryTime = expiry!!.at, expires = expiry.at != null) else base,
+                        binaries = newBinaries ?: this.binaries,
                     )
                     if (iconChanged) updated.withIcon(icon!!) else updated
                 }
             }
         }
         if (moved) db = db.moveEntry(uuid, group!!)
+        if (attachments != null) pruneBinaries()
         save()
+    }
+
+    private fun attachmentRefs(existing: List<BinaryReference>, attachments: List<NewAttachment>): List<BinaryReference> {
+        val (updated, refs) = withAttachments(db, existing, attachments)
+        db = updated
+        return refs
+    }
+
+    private fun pruneBinaries() {
+        db = pruneBinaries(db)
     }
 
     /** Naar de prullenbak (zoals KeePass); staat het item al in de prullenbak, dan definitief weg. */
@@ -789,6 +812,37 @@ class Vault private constructor(
     }
 
     companion object {
+        /** Verwijzingen voor de nieuwe lijst bijlagen; nieuwe inhoud komt bij de bijlagen van de database. */
+        internal fun withAttachments(db: KeePassDatabase, existing: List<BinaryReference>,
+                                     attachments: List<NewAttachment>): Pair<KeePassDatabase, List<BinaryReference>> {
+            var result = db
+            val refs = attachments.mapNotNull { a ->
+                val data = a.data
+                if (data == null) {
+                    existing.firstOrNull { it.name == a.name }
+                } else {
+                    val binary = BinaryData.Uncompressed(false, data)
+                    result = result.modifyBinaries { it + (binary.hash to binary) }
+                    BinaryReference(binary.hash, a.name)
+                }
+            }
+            return result to refs
+        }
+
+        /** Bijlagen die geen item (ook niet in de geschiedenis) meer gebruikt, gaan uit het bestand. */
+        internal fun pruneBinaries(db: KeePassDatabase): KeePassDatabase {
+            val used = HashSet<okio.ByteString>()
+            fun visit(group: Group) {
+                group.entries.forEach { e ->
+                    e.binaries.forEach { used += it.hash }
+                    e.history.forEach { h -> h.binaries.forEach { used += it.hash } }
+                }
+                group.groups.forEach(::visit)
+            }
+            visit(db.content.group)
+            return if (db.binaries.keys.any { it !in used }) db.modifyBinaries { all -> all.filterKeys { it in used } } else db
+        }
+
         const val APP_FIELD = "AndroidApp"
         const val FAVORITE = "NVictPass.Favorite"
         const val GROUP_COLOR = "NVictPass.Color"

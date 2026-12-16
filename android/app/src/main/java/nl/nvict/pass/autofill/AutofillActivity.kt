@@ -131,8 +131,8 @@ class AutofillActivity : FragmentActivity() {
     @Composable
     private fun Content() {
         val version by Session.version.collectAsState()
-        val vault = remember(version) { Session.vault }
-        if (vault == null) UnlockPane() else if (mode == MODE_SAVE) SavePane(vault) else PickPane(vault)
+        val vaults = remember(version) { Session.vaults }
+        if (vaults.isEmpty()) UnlockPane() else if (mode == MODE_SAVE) SavePane(vaults) else PickPane(vaults)
         if (busy.value) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         }
@@ -148,9 +148,11 @@ class AutofillActivity : FragmentActivity() {
     // ------------------------------------------------------------- kiezen en invullen
 
     @Composable
-    private fun PickPane(vault: Vault) {
+    private fun PickPane(vaults: List<Vault>) {
         var query by remember { mutableStateOf("") }
-        val all = remember(vault) { vault.entries() }
+        // Uit alle open databases (tabbladen); per item onthouden in welke database het staat
+        val owners = remember(vaults) { vaults.flatMap { v -> v.entries().map { it to v } }.toMap() }
+        val all = remember(owners) { owners.keys.toList() }
         val matches = remember(all) { Matcher.find(all, form) }
         val q = query.trim().lowercase(Locale.ROOT)
         val list = if (q.isEmpty()) matches + all.filter { it !in matches }
@@ -169,7 +171,7 @@ class AutofillActivity : FragmentActivity() {
             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(list, key = { it.uuid }) { entry ->
-                    EntryRow(entry, highlighted = q.isEmpty() && entry in matches) { pick(vault, entry) }
+                    EntryRow(entry, highlighted = q.isEmpty() && entry in matches) { owners[entry]?.let { pick(it, entry) } }
                 }
             }
             TextButton(onClick = { finish() }, modifier = Modifier.align(Alignment.End)) { Text(T("Annuleren", "Cancel")) }
@@ -196,10 +198,12 @@ class AutofillActivity : FragmentActivity() {
     // ------------------------------------------------------------- opslaan
 
     @Composable
-    private fun SavePane(vault: Vault) {
-        val all = remember(vault) { vault.entries() }
-        val existing = remember(all) {
-            Matcher.find(all, form).filter { it.username.equals(form.username ?: "", ignoreCase = true) }
+    private fun SavePane(vaults: List<Vault>) {
+        // Nieuw item in de database vooraan; een bestaand item wordt bijgewerkt in de database waarin het staat
+        val vault = vaults.first()
+        val owners = remember(vaults) { vaults.flatMap { v -> v.entries().map { it to v } }.toMap() }
+        val existing = remember(owners) {
+            Matcher.find(owners.keys.toList(), form).filter { it.username.equals(form.username ?: "", ignoreCase = true) }
         }
         val groups = remember(vault) { vault.groups() }
         var title by remember { mutableStateOf(defaultTitle()) }
@@ -211,13 +215,14 @@ class AutofillActivity : FragmentActivity() {
         var picking by remember { mutableStateOf(false) }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Header(T("Opslaan in NVict Pass?", "Save in NVict Pass?"), subtitle())
+            Header(T("Opslaan in NVict Pass?", "Save in NVict Pass?"),
+                subtitle() + if (vaults.size > 1) " · " + T("database ", "database ") + vault.name else "")
             existing.forEach { entry ->
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(T("Je hebt al een item '${entry.title}' met deze gebruikersnaam.",
                             "You already have an item '${entry.title}' with this username."))
-                        Button(onClick = { update(vault, entry, password) }, enabled = !busy.value, modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = { update(owners[entry] ?: vault, entry, password) }, enabled = !busy.value, modifier = Modifier.fillMaxWidth()) {
                             Text(T("Wachtwoord van dit item bijwerken", "Update the password of this item"))
                         }
                     }

@@ -17,6 +17,15 @@ data class RecentDatabase(
 class Prefs(context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("nvict_pass", Context.MODE_PRIVATE)
 
+    /** Databases die als tabblad open stonden (adressen, in volgorde), en welk tabblad vooraan stond. */
+    var openTabs: List<String>
+        get() = (prefs.getString("open_tabs", "") ?: "").split('\n').filter { it.isNotBlank() }
+        set(value) = prefs.edit().putString("open_tabs", value.joinToString("\n")).apply()
+
+    var activeTab: String
+        get() = prefs.getString("active_tab", "") ?: ""
+        set(value) = prefs.edit().putString("active_tab", value).apply()
+
     var autolockMinutes: Int
         get() = prefs.getInt("autolock_minutes", 5)
         set(value) = prefs.edit().putInt("autolock_minutes", value).apply()

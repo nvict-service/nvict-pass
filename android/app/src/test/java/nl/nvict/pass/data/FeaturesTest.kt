@@ -5,6 +5,7 @@ import app.keemobile.kotpass.database.Credentials
 import app.keemobile.kotpass.database.KeePassDatabase
 import app.keemobile.kotpass.database.decode
 import app.keemobile.kotpass.database.encode
+import app.keemobile.kotpass.database.modifiers.binaries
 import app.keemobile.kotpass.database.modifiers.modifyGroup
 import app.keemobile.kotpass.database.modifiers.modifyParentGroup
 import app.keemobile.kotpass.models.CustomDataValue
@@ -151,5 +152,32 @@ class FeaturesTest {
     @Test
     fun cleanTags() {
         assertEquals(listOf("Werk", "bank"), Vault.cleanTags(listOf("Werk", " bank ", "werk", "")))
+    }
+
+    @Test
+    fun attachmentsAddKeepRemove() {
+        // Database met één item, bewaard en opnieuw geopend zoals in de app
+        val entryId = UUID.randomUUID()
+        var db: KeePassDatabase = KeePassDatabase.Ver4x.create("root", app.keemobile.kotpass.models.Meta(), credentials())
+        val (withFile, refs) = Vault.withAttachments(db, emptyList(),
+            listOf(NewAttachment("contract.pdf", "inhoud 1".toByteArray()), NewAttachment("foto.jpg", ByteArray(5000) { it.toByte() })))
+        db = withFile.modifyParentGroup { copy(entries = entries + app.keemobile.kotpass.models.Entry(uuid = entryId, binaries = refs)) }
+        db = open(encode(db))
+        val entry = db.content.group.entries.single()
+        assertEquals(listOf("contract.pdf", "foto.jpg"), entry.binaries.map { it.name })
+        assertEquals("inhoud 1", String(db.binaries[entry.binaries[0].hash]!!.getContent()))
+        assertEquals(5000, db.binaries[entry.binaries[1].hash]!!.getContent().size)
+
+        // Bestaande houden (data = null), één weghalen, één nieuwe erbij
+        val (next, refs2) = Vault.withAttachments(db, entry.binaries,
+            listOf(NewAttachment("foto.jpg"), NewAttachment("notitie.txt", "nieuw".toByteArray())))
+        db = Vault.pruneBinaries(next.modifyParentGroup {
+            copy(entries = entries.map { if (it.uuid == entryId) it.copy(binaries = refs2) else it })
+        })
+        db = open(encode(db))
+        val after = db.content.group.entries.single()
+        assertEquals(listOf("foto.jpg", "notitie.txt"), after.binaries.map { it.name })
+        assertEquals("nieuw", String(db.binaries[after.binaries[1].hash]!!.getContent()))
+        assertEquals(2, db.binaries.size) // de inhoud van contract.pdf is uit het bestand
     }
 }

@@ -10,26 +10,57 @@ import kotlinx.coroutines.sync.Mutex
 import java.io.File
 
 /**
- * De geopende database voor de hele app: het hoofdscherm en de invuldienst gebruiken dezelfde.
- * Vergrendelt vanzelf als de app langer dan de ingestelde tijd niet in beeld is geweest.
+ * De geopende databases voor de hele app (meerdere tegelijk, elk in een eigen tabblad): het hoofdscherm, de
+ * invuldienst en de passkeys gebruiken dezelfde. Vergrendelen vanzelf (allemaal) als de app langer dan de ingestelde
+ * tijd niet in beeld is geweest.
  */
 object Session {
-    @Volatile
-    private var opened: Vault? = null
+    /** Open databases per adres, in de volgorde waarin ze geopend zijn. */
+    private val opened = LinkedHashMap<String, Vault>()
 
-    /** Tijdstip (klok die doorloopt in slaapstand) waarop de database op slot moet; 0 = niet gepland. */
+    /** Database van het tabblad vooraan (voor opslaan via de invuldienst en nieuwe passkeys). */
+    @Volatile
+    private var active: String? = null
+
+    /** Tijdstip (klok die doorloopt in slaapstand) waarop alles op slot moet; 0 = niet gepland. */
     @Volatile
     private var lockAt = 0L
 
-    /** De open database, of null. Is de vergrendeltijd verstreken (ook als het toestel sliep), dan gaat hij eerst op slot. */
+    private fun checkDeadline() {
+        val deadline = lockAt
+        if (deadline != 0L && SystemClock.elapsedRealtime() >= deadline && synchronized(opened) { opened.isNotEmpty() }) {
+            appContext?.let(::close)
+        }
+    }
+
+    /** De database vooraan, anders de eerste open database, of null. Is de vergrendeltijd verstreken (ook als het
+     *  toestel sliep), dan gaat alles eerst op slot. */
     val vault: Vault?
         get() {
-            val deadline = lockAt
-            if (deadline != 0L && opened != null && SystemClock.elapsedRealtime() >= deadline) appContext?.let(::close)
-            return opened
+            checkDeadline()
+            return synchronized(opened) { active?.let { opened[it] } ?: opened.values.firstOrNull() }
         }
 
-    /** Alles wat de database wijzigt, loopt na elkaar via deze lock. */
+    /** Alle open databases; de database vooraan eerst. */
+    val vaults: List<Vault>
+        get() {
+            checkDeadline()
+            return synchronized(opened) {
+                val first = active?.let { opened[it] }
+                listOfNotNull(first) + opened.values.filter { it !== first }
+            }
+        }
+
+    /** De open database met dit adres, of null. */
+    fun get(uri: String): Vault? {
+        checkDeadline()
+        return synchronized(opened) { opened[uri] }
+    }
+
+    /** De open database waarin dit item staat. */
+    fun owner(entry: java.util.UUID): Vault? = vaults.firstOrNull { v -> v.entries().any { it.uuid == entry } }
+
+    /** Alles wat een database wijzigt, loopt na elkaar via deze lock. */
     val lock = Mutex()
 
     private val _version = MutableStateFlow(0)
@@ -40,17 +71,37 @@ object Session {
     private var appContext: Context? = null
     private val autoLock = Runnable { appContext?.let(::close) }
 
+    /** Database openen (naast de andere) en vooraan zetten. */
     fun open(context: Context, opened: Vault) {
         appContext = context.applicationContext
         lockAt = 0L
-        this.opened = opened
+        val uri = opened.uri.toString()
+        synchronized(this.opened) { this.opened[uri] = opened }
+        active = uri
         changed()
     }
 
+    /** Welke database vooraan staat (tabblad gekozen). */
+    fun setActive(uri: String?) {
+        active = uri
+    }
+
+    /** Alle databases vergrendelen. */
     fun close(context: Context) {
         handler.removeCallbacks(autoLock)
         lockAt = 0L
-        opened = null
+        synchronized(opened) { opened.clear() }
+        clearAttachmentCache(context)
+        changed()
+    }
+
+    /** Eén database vergrendelen; geopende bijlagen worden gewist. */
+    fun close(context: Context, uri: String) {
+        val empty = synchronized(opened) { opened.remove(uri); opened.isEmpty() }
+        if (empty) {
+            handler.removeCallbacks(autoLock)
+            lockAt = 0L
+        }
         clearAttachmentCache(context)
         changed()
     }
@@ -59,11 +110,11 @@ object Session {
         _version.value = _version.value + 1
     }
 
-    /** De app gaat uit beeld: na [minutes] minuten vergrendelen (0 = meteen). */
+    /** De app gaat uit beeld: na [minutes] minuten alles vergrendelen (0 = meteen). */
     fun backgrounded(context: Context, minutes: Int) {
         appContext = context.applicationContext
         handler.removeCallbacks(autoLock)
-        if (opened == null) return
+        if (synchronized(opened) { opened.isEmpty() }) return
         if (minutes <= 0) {
             close(context)
         } else {
@@ -74,7 +125,7 @@ object Session {
     }
 
     fun foregrounded() {
-        vault // vergrendelt als de tijd intussen verstreken is
+        checkDeadline() // vergrendelt als de tijd intussen verstreken is
         handler.removeCallbacks(autoLock)
         lockAt = 0L
     }
