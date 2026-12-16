@@ -117,6 +117,15 @@ class FakeWindow:
     def bring_to_front(self):
         pass
 
+    def browser_vault(self):   # zoals MainWindow: de database in beeld, anders de eerste ontgrendelde
+        found = self.unlocked_vaults()
+        return found[0] if found else None
+
+    def unlocked_vaults(self):
+        return [v for v in [self.vault] + self.others if v is not None and not v.locked]
+
+    others: list = []
+
     def ask_browser_association(self, _name):
         return self.answer
 
@@ -317,3 +326,38 @@ def test_logins_need_permission_per_site(bridge_setup, tmp_path):
     asked = len(window.access_asked)
     assert _call(bridge, "get-logins", {"url": "https://portaal.example.com/", "keys": keys})[0] == "ok"
     assert len(window.access_asked) == asked
+
+
+def test_logins_from_all_connected_databases(bridge_setup, tmp_path):
+    """Twee databases open (tabbladen): invullen uit beide, maar alleen uit een database die met deze browser
+    gekoppeld is; een vergrendelde database doet niet mee."""
+    _app, window, bridge = bridge_setup
+    window.access_answer = False
+    key = {"id": "Chrome", "key": "ID1"}
+    window.vault.set_browser_key("Chrome", "ID1")
+    other = Vault.create(tmp_path / "Prive.kdbx", composite_key(PW), "Prive")
+    other.add("Bank prive", "kees", "geheim3", "https://mijnbank.nl")
+    window.others = [other]
+    data = {"url": "https://mijnbank.nl", "keys": [key]}
+    kind, result = _call(bridge, "get-logins", data)
+    assert kind == "ok" and [e["name"] for e in result["entries"]] == ["Bank"]   # Prive is niet gekoppeld
+
+    other.set_browser_key("Chrome", "ID1")
+    kind, result = _call(bridge, "get-logins", data)
+    assert kind == "ok" and sorted(e["name"] for e in result["entries"]) == ["Bank", "Bank prive"]
+    assert sorted(e["group"] for e in result["entries"]) == ["Prive / ", "Test / "]
+
+    other.lock()
+    kind, result = _call(bridge, "get-logins", data)
+    assert [e["name"] for e in result["entries"]] == ["Bank"]
+
+    # de database in beeld vergrendeld: de andere ontgrendelde database neemt het over
+    third = Vault.create(tmp_path / "Derde.kdbx", composite_key(PW), "Derde")
+    third.add("Bank 3", "x", "y", "mijnbank.nl")
+    third.set_browser_key("Chrome", "ID1")
+    window.others = [third]
+    window.vault.lock()
+    kind, result = _call(bridge, "get-logins", data)
+    assert kind == "ok", result
+    assert [e["name"] for e in result["entries"]] == ["Bank 3"]
+    window.others = []

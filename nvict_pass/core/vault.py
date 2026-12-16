@@ -79,6 +79,14 @@ class AttachmentInfo:
 
 
 @dataclass
+class NewAttachment:
+    """Bijlage zoals hij na het bewerken moet zijn: een bestaande (``id``, ``data`` None) of een nieuwe (``data``)."""
+    name: str
+    id: int | None = None
+    data: bytes | None = None
+
+
+@dataclass
 class EntryData:
     uuid: str
     title: str
@@ -510,7 +518,8 @@ class Vault:
 
     def add(self, title: str, username: str, password: str, url: str, notes: str = "",
             fields: list[CustomField] | None = None, group: str | None = None, icon: int = 0,
-            tags: list[str] | None = None, expires: datetime | None = None) -> str:
+            tags: list[str] | None = None, expires: datetime | None = None,
+            attachments: list[NewAttachment] | None = None) -> str:
         entry = self._kp.add_entry(
             self._find_group(group), title or "", username or "", password or "", url=url or None,
             notes=notes or None, force_creation=True,
@@ -522,15 +531,18 @@ class Vault:
         for f in fields or []:
             if f.name and f.name not in _RESERVED:
                 entry.set_custom_property(f.name, f.value or "", protect=f.protected)
+        if attachments:
+            self._set_attachments(entry, attachments)
         self.save()
         return str(entry.uuid)
 
     def update(self, uid: str, title: str, username: str, password: str, url: str,
                notes: str | None = None, fields: list[CustomField] | None = None,
                group: str | None = None, icon: int | None = None, tags: list[str] | None = None,
-               expires=KEEP) -> None:
+               expires=KEEP, attachments: list[NewAttachment] | None = None) -> None:
         """``icon`` = nieuw pictogram (plaats in icons.ICONS; vervangt ook een eigen pictogram); None = ongewijzigd.
-        ``tags`` None = ongewijzigd; ``expires`` KEEP = ongewijzigd, None = verloopt niet."""
+        ``tags`` None = ongewijzigd; ``expires`` KEEP = ongewijzigd, None = verloopt niet.
+        ``attachments`` = alle bijlagen zoals ze moeten worden (bestaande met id, nieuwe met data); None = ongewijzigd."""
         entry = self._find(uid)
         current = self._with_icon(_to_data(entry), entry)
         icon_changed = icon is not None and 0 <= icon < len(iconsmod.ICONS) and (icon != current.icon or bool(current.custom_icon))
@@ -541,7 +553,8 @@ class Vault:
         changed = (current.title, current.username, current.password, current.url, current.notes) != (
             title or "", username or "", password or "", url or "", new_notes or ""
         ) or _field_key(current.fields) != _field_key(new_fields) or icon_changed or new_tags != current.tags \
-            or expires_changed
+            or expires_changed or (attachments is not None and _attachment_key(entry) != [(a.id, a.name) for a in attachments]
+                                   or any(a.data is not None for a in attachments or []))
         target = self._find_group(group) if group else None
         moved = target is not None and target.uuid != entry.group.uuid
         if not changed and not moved:
@@ -564,6 +577,8 @@ class Vault:
                 entry.tags = new_tags
             if expires_changed:
                 _set_expiry(entry, expires)
+            if attachments is not None:
+                self._set_attachments(entry, attachments)
             entry.touch(modify=True)
         if moved:
             _move(self._kp, entry._element, target._element)
@@ -740,6 +755,17 @@ class Vault:
         entry.add_attachment(binary_id, filename)
         entry.touch(modify=True)
         self.save()
+
+    def _set_attachments(self, entry, attachments: list[NewAttachment]) -> None:
+        """Bijlagen van een item vervangen: bestaande (id) blijven naar dezelfde gegevens wijzen, nieuwe (data) komen erbij."""
+        known = {att.id for att in entry.attachments}
+        for att in list(entry.attachments):
+            entry.delete_attachment(att)
+        for a in attachments:
+            if a.data is not None:
+                entry.add_attachment(self._kp.add_binary(a.data, compressed=True, protected=False), a.name or "bijlage")
+            elif a.id in known:
+                entry.add_attachment(a.id, a.name or "bijlage")
 
     def delete_attachment(self, uid: str, attachment_id: int) -> None:
         entry = self._find(uid)
@@ -1036,6 +1062,10 @@ def _previous_parent(element) -> str | None:
             if item.findtext("Key") == PREVIOUS_PARENT:
                 return (item.findtext("Value") or "").strip() or None
     return None
+
+
+def _attachment_key(entry) -> list[tuple]:
+    return [(att.id, att.filename or "bijlage") for att in entry.attachments]
 
 
 def _field_key(fields: list[CustomField]) -> list[tuple]:

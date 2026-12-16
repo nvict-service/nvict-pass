@@ -119,7 +119,9 @@ class BrowserServer(QObject):
 
 
 class BrowserBridge(QObject):
-    """Wat de extensie mag vragen, met de open database van het venster."""
+    """Wat de extensie mag vragen. Het venster kan meerdere databases open hebben (tabbladen): de koppeling en de hash
+    gaan over de database in beeld (zoals KeePassXC); inloggegevens en passkeys komen uit alle ontgrendelde databases
+    waarmee deze browser gekoppeld is."""
 
     def __init__(self, window):
         super().__init__(window)
@@ -129,12 +131,27 @@ class BrowserBridge(QObject):
     # --- hulp ----------------------------------------------------------------
 
     def _vault(self, trigger_unlock: bool = False):
-        vault = self.window.vault
+        vault = self.window.browser_vault()
         if vault is None or vault.locked:
             if trigger_unlock:
                 self.window.bring_to_front()
             raise BackendError(protocol.ERR_DATABASE_NOT_OPENED, "Database not opened")
         return vault
+
+    def _matching(self, data: dict, trigger_unlock: bool = False) -> list:
+        """Alle ontgrendelde databases waarmee deze browser gekoppeld is; de database in beeld eerst."""
+        first = self._vault(trigger_unlock)
+        vaults = [first] + [v for v in self.window.unlocked_vaults() if v is not first]
+        found = []
+        for vault in vaults:
+            try:
+                self._check_keys(vault, data)
+            except BackendError:
+                continue
+            found.append(vault)
+        if not found:
+            raise BackendError(protocol.ERR_ASSOCIATION_FAILED, "Association failed")
+        return found
 
     def _hash(self, vault) -> str:
         return database_hash(vault.root_uuid)
@@ -175,14 +192,21 @@ class BrowserBridge(QObject):
             self._check_keys(vault, data)
             reply("ok", {"hash": self._hash(vault), "id": data.get("id")})
         elif action == "get-logins":
-            vault = self._vault(trigger_unlock)
-            self._check_keys(vault, data)
-            self._logins(vault, data, reply)
+            self._logins(self._matching(data, trigger_unlock), data, reply)
         elif action == "set-login":
-            vault = self._vault(trigger_unlock)
-            self._check_keys(vault, {"keys": data.get("keys"), "id": data.get("id"),
-                                     "key": self._keys(vault).get(data.get("id"))})
-            self._set_login(vault, data, reply)
+            vaults = []
+            for v in [self._vault(trigger_unlock)] + self.window.unlocked_vaults():
+                if v in vaults:
+                    continue
+                try:
+                    self._check_keys(v, {"keys": data.get("keys"), "id": data.get("id"),
+                                         "key": self._keys(v).get(data.get("id"))})
+                except BackendError:
+                    continue
+                vaults.append(v)
+            if not vaults:
+                raise BackendError(protocol.ERR_ASSOCIATION_FAILED, "Association failed")
+            self._set_login(vaults, data, reply)
         elif action == "generate-password":
             reply("ok", {"password": generator.generate()})
         elif action == "get-database-groups":
@@ -198,13 +222,9 @@ class BrowserBridge(QObject):
         elif action == "get-totp":
             reply("ok", {"totp": ""})
         elif action == "passkeys-register":
-            vault = self._vault(trigger_unlock)
-            self._check_keys(vault, data)
-            self._passkey_register(vault, data, reply)
+            self._passkey_register(self._matching(data, trigger_unlock)[0], data, reply)
         elif action == "passkeys-get":
-            vault = self._vault(trigger_unlock)
-            self._check_keys(vault, data)
-            self._passkey_get(vault, data, reply)
+            self._passkey_get(self._matching(data, trigger_unlock), data, reply)
         else:
             raise BackendError(protocol.ERR_INCORRECT_ACTION, "Action not supported by NVict Pass")
 
@@ -229,62 +249,72 @@ class BrowserBridge(QObject):
         """Wat voor deze geopende database al beantwoord is (tot vergrendelen): per site de items die één keer
         zijn toegestaan of geweigerd, zodat dezelfde vraag niet steeds terugkomt."""
         store = self.__dict__.setdefault("_sessions", {})
+        for key in [k for k, (v, _s) in store.items() if v.locked]:
+            del store[key]   # vergrendeld: de antwoorden vervallen
         if id(vault) not in store:
-            store.clear()   # een andere of opnieuw geopende database: oude antwoorden vervallen
-            store[id(vault)] = {"allowed": {}, "denied": {}, "asking": False}
-        return store[id(vault)]
+            store[id(vault)] = (vault, {"allowed": {}, "denied": {}})
+        return store[id(vault)][1]
 
-    def _logins(self, vault, data, reply) -> None:
-        """Inloggegevens voor een site. Een item gaat pas naar de browser nadat de gebruiker dat in NVict Pass
-        voor die site heeft toegestaan: een gekaapte extensie kan zo niets ongezien opvragen."""
+    def _logins(self, vaults: list, data, reply) -> None:
+        """Inloggegevens voor een site uit alle gekoppelde, ontgrendelde databases. Een item gaat pas naar de browser
+        nadat de gebruiker dat in NVict Pass voor die site heeft toegestaan: een gekaapte extensie kan zo niets
+        ongezien opvragen."""
         site = host_of(str(data.get("url") or ""))
         if not site:
             raise BackendError(protocol.ERR_NO_URL, "No URL provided")
-        matches = []
-        for e in vault.entries():
-            urls = [e.url] + [f.value for f in e.fields if f.name.upper().startswith(("URL", "KP2A_URL"))]
-            if any(same_site(host_of(u), site) for u in urls if u and not u.startswith("androidapp://")):
-                matches.append(e)
+        matches = []   # (database, item)
+        for vault in vaults:
+            for e in vault.entries():
+                urls = [e.url] + [f.value for f in e.fields if f.name.upper().startswith(("URL", "KP2A_URL"))]
+                if any(same_site(host_of(u), site) for u in urls if u and not u.startswith("androidapp://")):
+                    matches.append((vault, e))
         if not matches:
             raise BackendError(protocol.ERR_NO_LOGINS, "No logins found")
 
-        session = self._session(vault)
-        once = session["allowed"].setdefault(site, set())
-        denied = session["denied"].setdefault(site, set())
-        allowed = [e for e in matches if e.uuid in once or site in vault.browser_sites(e.uuid)]
-        pending = [e for e in matches if e not in allowed and e.uuid not in denied]
+        def once(vault):
+            return self._session(vault)["allowed"].setdefault(site, set())
 
-        def answer(entries):
-            if not entries:
+        def denied(vault):
+            return self._session(vault)["denied"].setdefault(site, set())
+
+        allowed = [(v, e) for v, e in matches if e.uuid in once(v) or site in v.browser_sites(e.uuid)]
+        pending = [(v, e) for v, e in matches if (v, e) not in allowed and e.uuid not in denied(v)]
+        show_db = len({id(v) for v, _e in matches}) > 1
+
+        def answer(found_items):
+            if not found_items:
                 reply("error", protocol.ERR_NO_LOGINS, "No logins found")
                 return
             found = [{
                 "login": e.username, "name": e.title, "password": e.password, "uuid": _hex_uuid(e.uuid),
-                "group": e.group_path or vault.name, "totp": "", "expired": "false", "skipAutoSubmit": "false",
-                "stringFields": [],
-            } for e in entries]
-            reply("ok", {"count": str(len(found)), "entries": found, "hash": self._hash(vault)})
+                "group": (f"{v.name} / " if show_db else "") + (e.group_path or ("" if show_db else v.name)),
+                "totp": "", "expired": "false", "skipAutoSubmit": "false", "stringFields": [],
+            } for v, e in found_items]
+            reply("ok", {"count": str(len(found)), "entries": found, "hash": self._hash(vaults[0])})
 
-        if not pending or session["asking"]:
+        if not pending or self.__dict__.get("_asking"):
             # niets te vragen, of er staat al een vraag open: alleen wat al toegestaan is
             answer(allowed)
             return
-        session["asking"] = True
+        self._asking = True
         try:
-            choice = self.window.ask_browser_access(site, [(e.uuid, e.title, e.username) for e in pending])
+            choice = self.window.ask_browser_access(
+                site, [(e.uuid, (f"{e.title}  ({v.name})" if show_db else e.title), e.username) for v, e in pending])
         finally:
-            session["asking"] = False
+            self._asking = False
         chosen, remember = choice if choice else ([], False)
-        denied.update(e.uuid for e in pending if e.uuid not in chosen)
-        once.update(chosen)
-        result = allowed + [e for e in pending if e.uuid in chosen]
+        for v, e in pending:
+            (once(v) if e.uuid in chosen else denied(v)).add(e.uuid)
+        result = allowed + [(v, e) for v, e in pending if e.uuid in chosen]
+        answer(result)
         if chosen and remember:
-            self.window.run_for_browser(vault.allow_browser_site, list(chosen), site,
-                                        on_done=lambda _r: answer(result), on_error=lambda _exc: answer(result))
-        else:
-            answer(result)
+            for vault in {id(v): v for v, e in pending if e.uuid in chosen}.values():
+                uids = [e.uuid for v, e in pending if v is vault and e.uuid in chosen]
+                self.window.run_for_browser(vault.allow_browser_site, uids, site,
+                                            on_done=lambda _r: None, on_error=lambda _exc: None)
 
-    def _set_login(self, vault, data, reply):
+    def _set_login(self, vaults: list, data, reply):
+        vault = vaults[0]
         login = str(data.get("login") or "")
         password = str(data.get("password") or "")
         url = str(data.get("submitUrl") or data.get("url") or "")
@@ -303,9 +333,15 @@ class BrowserBridge(QObject):
 
         if existing:
             uid = _dashed_uuid(existing)
-            try:
-                entry = vault.get(uid)
-            except Exception:
+            entry = None
+            for candidate in vaults:   # het item kan in elke gekoppelde database staan
+                try:
+                    entry = candidate.get(uid)
+                except Exception:
+                    continue
+                vault = candidate
+                break
+            if entry is None:
                 raise BackendError(protocol.ERR_NO_VALID_UUID, "No valid UUID provided")
             # Een bestaand wachtwoord overschrijven gebeurt nooit zonder bevestiging in NVict Pass zelf
             if not self.window.ask_browser_update(entry.title, login or entry.username):
@@ -357,11 +393,11 @@ class BrowserBridge(QObject):
         self.window.run_for_browser(vault.add_passkey, reg, origin, choice or None, on_done=done,
                                     on_error=lambda exc: self._passkey_error(reply, passkeys.ERR_UNKNOWN))
 
-    def _passkey_get(self, vault, data, reply):
+    def _passkey_get(self, vaults: list, data, reply):
         options = data.get("publicKey") or {}
         origin = str(data.get("origin") or "")
         try:
-            rp_id, found = passkeys.matching(options, origin, vault.passkeys())
+            rp_id, found = passkeys.matching(options, origin, [p for v in vaults for p in v.passkeys()])
             if not found:
                 self._passkey_error(reply, protocol.ERR_NO_LOGINS)
                 return

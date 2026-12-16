@@ -246,6 +246,44 @@ def stylesheet(c: dict, k: float = 1.0) -> str:
     QToolButton[ribbon="true"] {{ padding: 4px 8px; font-size: {pt(9)}; }}
     QFrame#ribbonline {{ color: {c["BORDER"]}; margin: 6px 6px; }}
     QWidget#ribbon {{ background-color: {c["CARD"]}; border-bottom: 1px solid {c["BORDER"]}; }}
+    QWidget#tabstrip {{ border-bottom: 1px solid {c["BORDER"]}; }}
+    QTabBar#dbtabs::tab {{
+        background-color: transparent;
+        color: {c["MUTED"]};
+        border: 1px solid transparent;
+        border-bottom: none;
+        border-top-left-radius: 8px;
+        border-top-right-radius: 8px;
+        padding: 7px 6px 7px 12px;
+        margin-right: 3px;
+        min-width: 60px;
+    }}
+    QTabBar#dbtabs::tab:selected {{
+        background-color: {c["CARD"]};
+        color: {c["TEXT"]};
+        border-color: {c["BORDER"]};
+        border-top: 2px solid {c["ACCENT"]};
+        font-weight: 600;
+    }}
+    QTabBar#dbtabs::tab:hover:!selected {{ background-color: {c["HOVER"]}; }}
+    QToolButton#tabclose {{ padding: 0px 4px; border-radius: 4px; color: {c["MUTED"]}; }}
+    QToolButton#tabclose:hover {{ color: {c["TEXT"]}; background-color: {c["BORDER"]}; }}
+    QToolButton#tabplus {{ padding: 4px; }}
+    QTabWidget#settingstabs::pane {{ border: none; border-top: 1px solid {c["BORDER"]}; }}
+    QTabWidget#settingstabs > QTabBar::tab {{
+        background-color: transparent;
+        color: {c["MUTED"]};
+        border: none;
+        border-bottom: 3px solid transparent;
+        padding: 9px 16px;
+        margin-left: 12px;
+        margin-right: -8px;
+    }}
+    QTabWidget#settingstabs > QTabBar::tab:selected {{ color: {c["ACCENT"]}; border-bottom-color: {c["ACCENT"]}; font-weight: 600; }}
+    QTabWidget#settingstabs > QTabBar::tab:hover:!selected {{ color: {c["TEXT"]}; }}
+    QFrame#dropzone {{ border: 1px dashed {c["MUTED"]}; border-radius: 8px; }}
+    QToolButton[ribbon="true"]:disabled {{ color: {c["BORDER"]}; }}
+    QToolButton[ribbon="true"]:checked {{ background-color: {c["HOVER"]}; border-color: {c["BORDER"]}; }}
     QLineEdit[mono="true"], QPlainTextEdit[mono="true"] {{
         font-family: "Cascadia Mono", "Consolas", monospace;
         font-size: {pt(11)};

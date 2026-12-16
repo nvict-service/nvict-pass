@@ -189,3 +189,34 @@ def test_passphrase():
     phrase = generator.passphrase(generator.PassphraseOptions(words=5, separator="-", capitalize=True, number=True))
     parts = phrase.split("-")
     assert len(parts) == 6 and parts[-1].isdigit() and all(p[0].isupper() for p in parts[:-1])
+
+
+def test_attachments_saved_with_entry(tmp_path):
+    """Bijlagen uit het venster Bewerken / Nieuw worden samen met de rest van het item bewaard."""
+    from nvict_pass.core.vault import NewAttachment
+    v, path = _new(tmp_path)
+    uid = v.add("Offerte", "jan", "pw", "", attachments=[NewAttachment("offerte.pdf", data=b"%PDF-1")])
+    assert [a.name for a in v.get(uid).attachments] == ["offerte.pdf"]
+    first = v.get(uid).attachments[0]
+
+    # niets veranderd: geen nieuwe versie in de geschiedenis
+    e = v.get(uid)
+    v.update(uid, e.title, e.username, e.password, e.url, e.notes, e.fields,
+             attachments=[NewAttachment(first.name, id=first.id)])
+    assert v.history(uid) == []
+
+    # één erbij, de oude blijft
+    v.update(uid, e.title, e.username, e.password, e.url, e.notes, e.fields,
+             attachments=[NewAttachment(first.name, id=first.id), NewAttachment("foto.jpg", data=b"jpg")])
+    assert [a.name for a in v.get(uid).attachments] == ["offerte.pdf", "foto.jpg"]
+    assert len(v.history(uid)) == 1
+
+    # de eerste weg
+    second = v.get(uid).attachments[1]
+    v.update(uid, e.title, e.username, e.password, e.url, e.notes, e.fields,
+             attachments=[NewAttachment(second.name, id=second.id)])
+    again = Vault.open(path, composite_key(PW))
+    item = again.get(uid)
+    assert [a.name for a in item.attachments] == ["foto.jpg"]
+    assert again.attachment(uid, item.attachments[0].id) == ("foto.jpg", b"jpg")
+    assert len(again.history(uid)) == 2

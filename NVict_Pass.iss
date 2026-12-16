@@ -1,9 +1,9 @@
 ; NVict Pass Installer Script (Inno Setup 6)
 ; Wordt aangeroepen door _nvict_build/release.py met /DVERSION=...
-; Handmatig compileren kan ook: ISCC NVict_Pass.iss /DVERSION=1.0.0
+; Handmatig compileren kan ook: ISCC NVict_Pass.iss /DVERSION=1.1.0
 
 #ifndef VERSION
-  #define VERSION "1.0.0"
+  #define VERSION "1.1.0"
 #endif
 
 #define MyAppName "NVict Pass"

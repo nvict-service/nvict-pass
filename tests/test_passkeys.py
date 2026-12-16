@@ -131,6 +131,12 @@ class FakeWindow:
     def bring_to_front(self):
         pass
 
+    def browser_vault(self):
+        return self.vault
+
+    def unlocked_vaults(self):
+        return [self.vault]
+
     def ask_browser_association(self, _name):
         return "Chrome"
 

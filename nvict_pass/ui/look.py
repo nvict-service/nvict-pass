@@ -181,11 +181,19 @@ def keepass_icon(icon: int, custom: str = "", size: int = 28) -> QPixmap:
     return pix
 
 
-def menu_icon(name: str, size: int = 18):
-    """Pictogram voor een menu of knop, in de tekstkleur van het thema."""
+def menu_icon(name: str, size: int = 18, disabled: bool = False):
+    """Pictogram voor een menu of knop, in de tekstkleur van het thema (``disabled``: ook een grijze versie
+    voor een knop die niet beschikbaar is)."""
     from PySide6.QtGui import QIcon
+    if disabled:
+        icon = menu_icon(name, size)
+        icon.addPixmap(_menu_pixmap(name, size, theme.colors()["BORDER"]), QIcon.Mode.Disabled)
+        return icon
+    return QIcon(_menu_pixmap(name, size, theme.colors()["TEXT"]))
+
+
+def _menu_pixmap(name: str, size: int, color: str):
     from .ui_icons import UI_ICONS
-    color = theme.colors()["TEXT"]
     key = ("menu", name, size, color)
     if key not in _cache:
         d = UI_ICONS.get(name, "")
@@ -200,7 +208,7 @@ def menu_icon(name: str, size: int = 18):
         painter.end()
         pix.setDevicePixelRatio(ratio)
         _cache[key] = pix
-    return QIcon(_cache[key])
+    return _cache[key]
 
 
 def entry_icon(entry, size: int = 28) -> QPixmap:

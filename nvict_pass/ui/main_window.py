@@ -1,30 +1,29 @@
 # -*- coding: utf-8 -*-
-"""Hoofdvenster: schakelt tussen start, ontgrendelen en de kluis, en regelt beveiliging
-(automatisch vergrendelen, klembord wissen, vergrendelen bij Windows-vergrendeling)."""
+"""Hoofdvenster: lint, een tabblad per geopende database, en per tabblad ontgrendelen of de kluis; regelt ook de
+beveiliging (automatisch vergrendelen, klembord wissen, vergrendelen bij Windows-vergrendeling)."""
 from __future__ import annotations
 
 import ctypes
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
-import re
-import shutil
-
-from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, QUrl
-from PySide6.QtGui import QCursor, QDesktopServices, QIcon, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
+from PySide6.QtGui import QCursor, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QInputDialog, QMainWindow, QMenu, QMessageBox, QStackedWidget, QSystemTrayIcon, QWidget,
+    QApplication, QFileDialog, QHBoxLayout, QInputDialog, QMainWindow, QMenu, QMessageBox, QStackedWidget,
+    QSystemTrayIcon, QTabBar, QToolButton, QVBoxLayout, QWidget,
 )
 
 from ..core import hello
 from ..core import keyfile as keyfilemod
-from ..core.paths import local_dir
 from ..core.settings import Settings
 from ..core.vault import MasterKeyChangedElsewhere, NotADatabaseError, Vault, VaultError, WrongKeyError, composite_key
-from . import dialogs, look, theme, updates, winutil
+from . import attachments, dialogs, look, theme, updates, winutil
 from .emergency import key_for_sheet, print_sheet
 from .i18n import T
-from .pages import StartPage, UnlockPage, VaultPage
+from .pages import Ribbon, StartPage, UnlockPage, VaultPage
+from .settings_page import SettingsPage
 from .resources import resource_path
 from .widgets import ClipboardGuard, run_task
 from .wizard import NewDatabaseWizard
@@ -40,26 +39,26 @@ WM_POWERBROADCAST = 0x0218
 PBT_APMSUSPEND = 0x4
 
 
-def _temp_attachments_dir() -> Path:
-    return local_dir() / "Bijlagen (tijdelijk)"
+_clear_temp_attachments = attachments.clear_temp
 
 
-def _clear_temp_attachments() -> None:
-    shutil.rmtree(_temp_attachments_dir(), ignore_errors=True)
-
-
-def _safe_filename(name: str) -> str:
-    return re.sub(r'[\\/:*?"<>|]', "_", name).strip() or "bijlage"
+@dataclass(eq=False)
+class DbTab:
+    """Eén geopende database (een tabblad): vergrendeld (``vault`` None) of open."""
+    path: str
+    vault: Vault | None = None
+    #: wat er in beeld was (groep, opengeklapte mappen, zoekopdracht), voor het terugwisselen
+    view: dict = field(default_factory=dict)
 
 
 class MainWindow(QMainWindow):
     def __init__(self, settings: Settings, initial_path: str | None = None):
         super().__init__()
         self.settings = settings
-        self.vault: Vault | None = None
+        self.tabs: list[DbTab] = []
+        self._shown_tab: DbTab | None = None
         look.set_look(settings, self._custom_icon)
         _clear_temp_attachments()  # resten van een afgebroken sessie
-        self.current_path: str | None = None
         self.hello_available = False
         self._busy = False
         self._queue: list = []
@@ -88,15 +87,56 @@ class MainWindow(QMainWindow):
         self.unlock_page = UnlockPage()
         self.vault_page = VaultPage()
         self.vault_page.set_detail_position(settings.detail_position)
-        for page in (self.start_page, self.unlock_page, self.vault_page):
+        self.settings_page = SettingsPage(self)
+        self.settings_page.closeRequested.connect(self.close_settings)
+        for page in (self.start_page, self.unlock_page, self.vault_page, self.settings_page):
             self.stack.addWidget(page)
-        self.setCentralWidget(self.stack)
+
+        # Bovenaan het lint, daaronder een tabblad per database, daaronder de pagina van dat tabblad
+        self.ribbon = Ribbon()
+        self.ribbon.action.connect(self._menu)
+        self.tab_strip = QWidget()
+        self.tab_strip.setObjectName("tabstrip")
+        self.tab_strip.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        strip = QHBoxLayout(self.tab_strip)
+        strip.setContentsMargins(16, 8, 16, 0)
+        strip.setSpacing(4)
+        self.tab_bar = QTabBar()
+        self.tab_bar.setObjectName("dbtabs")
+        self.tab_bar.setMovable(True)
+        self.tab_bar.setExpanding(False)
+        self.tab_bar.setDrawBase(False)
+        self.tab_bar.setElideMode(Qt.TextElideMode.ElideRight)
+        self.tab_bar.setUsesScrollButtons(True)
+        self.tab_bar.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tab_bar.customContextMenuRequested.connect(self._tab_menu)
+        self.tab_bar.currentChanged.connect(self._tab_changed)
+        self.tab_bar.tabMoved.connect(self._tab_moved)
+        strip.addWidget(self.tab_bar, 0, Qt.AlignmentFlag.AlignBottom)
+        self.plus_button = QToolButton()
+        self.plus_button.setObjectName("tabplus")
+        self.plus_button.setToolTip(T("Nog een database openen", "Open another database"))
+        self.plus_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.plus_menu = QMenu(self.plus_button)
+        self.plus_menu.aboutToShow.connect(self._fill_plus_menu)
+        self.plus_button.setMenu(self.plus_menu)
+        strip.addWidget(self.plus_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        strip.addStretch(1)
+        central = QWidget()
+        column = QVBoxLayout(central)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addWidget(self.ribbon)
+        column.addWidget(self.tab_strip)
+        column.addWidget(self.stack, 1)
+        self.setCentralWidget(central)
         self.statusBar()
+        self._refresh_chrome_icons()
 
         sp = self.start_page
         sp.newRequested.connect(self.new_database)
         sp.openRequested.connect(self.open_database)
-        sp.recentChosen.connect(self.show_unlock)
+        sp.recentChosen.connect(self.open_tab)
         sp.recentForget.connect(self._forget_recent)
         sp.recentFavorite.connect(self._set_favorite)
 
@@ -105,7 +145,7 @@ class MainWindow(QMainWindow):
         up.helloRequested.connect(self._unlock_with_hello)
         up.chooseKeyfile.connect(self._choose_keyfile)
         up.restoreKeyfile.connect(self._restore_keyfile)
-        up.backRequested.connect(self.show_start)
+        up.backRequested.connect(lambda: self.close_tab(self.tab))
 
         vp = self.vault_page
         vp.addRequested.connect(self.add_entry)
@@ -115,8 +155,8 @@ class MainWindow(QMainWindow):
         vp.openUrl.connect(self._open_url)
         vp.groupAction.connect(self._group_action)
         vp.attachmentAction.connect(self._attachment_action)
-        vp.switchRequested.connect(self._switch)
-        vp.lockRequested.connect(self.lock)
+        vp.lockRequested.connect(lambda: self.lock_tab(self.tab))
+        vp.lockAllRequested.connect(self.lock)
         vp.generatorRequested.connect(lambda: dialogs.GeneratorDialog(self, clipboard=self.clipboard).exec())
         vp.menuAction.connect(self._menu)
         self._setup_tray()
@@ -139,32 +179,228 @@ class MainWindow(QMainWindow):
         if settings.browser_integration:
             self._start_browser_integration(quiet=True)
 
-        first = initial_path
-        if not first and settings.recent and Path(settings.recent[0].path).exists():
-            first = settings.recent[0].path
-        if first:
-            self.show_unlock(first)
+        # De tabbladen van de vorige keer terug (vergrendeld), plus een database die bij het starten is meegegeven
+        paths = [p for p in (settings.open_tabs if isinstance(settings.open_tabs, list) else [])
+                 if isinstance(p, str) and Path(p).exists()]
+        active = settings.active_tab if isinstance(settings.active_tab, int) else 0
+        if initial_path and Path(initial_path).exists():
+            known = [str(Path(p)).lower() for p in paths]
+            if str(Path(initial_path)).lower() in known:
+                active = known.index(str(Path(initial_path)).lower())
+            else:
+                paths.append(str(Path(initial_path)))
+                active = len(paths) - 1
+        if not paths and settings.recent and Path(settings.recent[0].path).exists():
+            paths = [settings.recent[0].path]
+        for path in paths:
+            self.open_tab(path, activate=False)
+        if self.tabs:
+            self._select_tab(max(0, min(active, len(self.tabs) - 1)))
         else:
             self.show_start()
         if settings.check_updates:
             QTimer.singleShot(4000, lambda: updates.check(self, silent=True, before_install=self._prepare_exit))
 
+    # ------------------------------------------------------------------ tabbladen
+
+    @property
+    def tab(self) -> DbTab | None:
+        """Het tabblad dat in beeld is (None als er geen database open is)."""
+        index = self.tab_bar.currentIndex()
+        return self.tabs[index] if 0 <= index < len(self.tabs) else None
+
+    @property
+    def vault(self) -> Vault | None:
+        """De ontgrendelde database van het tabblad in beeld (None als die vergrendeld is)."""
+        tab = self.tab
+        return tab.vault if tab is not None else None
+
+    @property
+    def current_path(self) -> str | None:
+        tab = self.tab
+        return tab.path if tab is not None else None
+
+    def unlocked_vaults(self) -> list[Vault]:
+        return [t.vault for t in self.tabs if t.vault is not None and not t.vault.locked]
+
+    def browser_vault(self) -> Vault | None:
+        """Voor de browser: de database in beeld als die open is, anders de eerste ontgrendelde."""
+        if self.vault is not None and not self.vault.locked:
+            return self.vault
+        found = self.unlocked_vaults()
+        return found[0] if found else None
+
+    def tab_name(self, tab: DbTab) -> str:
+        if tab.vault is not None and not tab.vault.locked:
+            return tab.vault.name
+        return Path(tab.path).stem
+
+    def _find_tab(self, path: str) -> DbTab | None:
+        key = str(Path(path)).lower()
+        return next((t for t in self.tabs if str(Path(t.path)).lower() == key), None)
+
+    def open_tab(self, path: str, activate: bool = True) -> DbTab | None:
+        """Een database in een (nieuw) tabblad. Staat hij al open, dan naar dat tabblad."""
+        tab = self._find_tab(path)
+        if tab is None:
+            if not Path(path).exists():
+                QMessageBox.warning(self, "NVict Pass", T(
+                    f"Het bestand is niet gevonden:\n{path}\n\nStaat het in een cloudmap die nog niet is bijgewerkt?",
+                    f"The file was not found:\n{path}\n\nIs it in a cloud folder that has not synced yet?"))
+                return None
+            tab = DbTab(str(Path(path)))
+            self.tabs.append(tab)
+            self.tab_bar.blockSignals(True)
+            index = self.tab_bar.addTab("")
+            close = QToolButton()
+            close.setObjectName("tabclose")
+            close.setText("✕")
+            close.setToolTip(T("Tabblad sluiten", "Close tab"))
+            close.setCursor(Qt.CursorShape.PointingHandCursor)
+            close.clicked.connect(lambda _=False, t=tab: self.close_tab(t))
+            self.tab_bar.setTabButton(index, QTabBar.ButtonPosition.RightSide, close)
+            self.tab_bar.blockSignals(False)
+            self._update_tab(tab)
+            self._save_tabs()
+        if activate:
+            self._select_tab(self.tabs.index(tab))
+        self.tab_strip.setVisible(bool(self.tabs) and self.stack.currentWidget() is not self.settings_page)
+        return tab
+
+    def _select_tab(self, index: int) -> None:
+        if self.tab_bar.currentIndex() == index:
+            self._tab_changed(index)
+        else:
+            self.tab_bar.setCurrentIndex(index)
+
+    def close_tab(self, tab: DbTab | None) -> None:
+        if tab is None or tab not in self.tabs:
+            return
+        if self._busy and tab.vault is not None:
+            QTimer.singleShot(300, lambda: self.close_tab(tab))   # eerst het opslaan laten afronden
+            return
+        if tab.vault is not None:
+            tab.vault.lock()
+            tab.vault = None
+        index = self.tabs.index(tab)
+        self.tabs.pop(index)
+        if self._shown_tab is tab:
+            self._shown_tab = None
+        self.tab_bar.blockSignals(True)
+        self.tab_bar.removeTab(index)
+        self.tab_bar.blockSignals(False)
+        self._save_tabs()
+        self._after_lock()
+        if self.stack.currentWidget() is self.settings_page:
+            self.settings_page.build()
+        elif self.tabs:
+            self._tab_changed(self.tab_bar.currentIndex())
+        else:
+            self.show_start()
+
+    def _tab_changed(self, _index: int) -> None:
+        previous = self._shown_tab
+        if previous is not None and previous in self.tabs and previous.vault is not None:
+            previous.view = self.vault_page.save_view()
+        tab = self.tab
+        self._shown_tab = tab
+        self._save_tabs()
+        if self.stack.currentWidget() is self.settings_page:
+            return
+        if tab is None:
+            self.show_start()
+            return
+        if tab.vault is not None:
+            look.set_look(self.settings, self._custom_icon)   # eigen pictogrammen horen bij deze database
+            self.vault_page.clear()
+            self.vault_page.restore_view(tab.view)
+            self._show_vault(tab.view.get("selected"))
+        else:
+            self.show_unlock(tab.path)
+
+    def _tab_moved(self, origin: int, target: int) -> None:
+        self.tabs.insert(target, self.tabs.pop(origin))
+        self._save_tabs()
+
+    def _update_tab(self, tab: DbTab) -> None:
+        if tab not in self.tabs:
+            return
+        index = self.tabs.index(tab)
+        self.tab_bar.setTabText(index, self.tab_name(tab))
+        self.tab_bar.setTabIcon(index, look.menu_icon("key" if tab.vault is not None else "lock", 16))
+        self.tab_bar.setTabToolTip(index, tab.path + ("" if tab.vault is not None else T("  (vergrendeld)", "  (locked)")))
+
+    def _refresh_chrome_icons(self) -> None:
+        """Lint, tabbladen en de knop ＋ opnieuw tekenen in de tekstkleur van het thema."""
+        self.ribbon.refresh_icons()
+        self.vault_page.refresh_icons()
+        self.plus_button.setIcon(look.menu_icon("add", 18))
+        for tab in self.tabs:
+            self._update_tab(tab)
+
+    def _save_tabs(self) -> None:
+        paths = [t.path for t in self.tabs]
+        active = max(0, self.tab_bar.currentIndex())
+        if paths != self.settings.open_tabs or active != self.settings.active_tab:
+            self.settings.open_tabs = paths
+            self.settings.active_tab = active
+            self.settings.save()
+
+    def _fill_plus_menu(self) -> None:
+        menu = self.plus_menu
+        menu.clear()
+        open_paths = {str(Path(t.path)).lower() for t in self.tabs}
+        others = [r for r in self.settings.recent if str(Path(r.path)).lower() not in open_paths]
+        others.sort(key=lambda r: not r.favorite)
+        for r in others:
+            action = menu.addAction(look.menu_icon("star" if r.favorite else "key"), Path(r.path).stem)
+            action.setToolTip(r.path)
+            action.triggered.connect(lambda _=False, p=r.path: self.open_tab(p))
+        if others:
+            menu.addSeparator()
+        menu.addAction(look.menu_icon("folder_open"), T("Ander bestand openen…", "Open another file…")).triggered.connect(
+            self.open_database)
+        menu.addAction(look.menu_icon("add"), T("Nieuwe database maken…", "Create a new database…")).triggered.connect(
+            self.new_database)
+
+    def _tab_menu(self, pos) -> None:
+        index = self.tab_bar.tabAt(pos)
+        if index < 0:
+            return
+        tab = self.tabs[index]
+        menu = QMenu(self)
+        lock = menu.addAction(look.menu_icon("lock"), T("Alleen deze vergrendelen", "Lock only this one"))
+        lock.setEnabled(tab.vault is not None)
+        recent = self.settings.find_recent(tab.path)
+        favorite = bool(recent and recent.favorite)
+        fav = menu.addAction(look.menu_icon("star"), T("Geen favoriet meer", "Remove from favourites") if favorite
+                             else T("Favoriet op het beginscherm", "Favourite on the start screen"))
+        settings = menu.addAction(look.menu_icon("settings"), T("Instellingen van deze database…", "Settings of this database…"))
+        menu.addSeparator()
+        close = menu.addAction(look.menu_icon("close"), T("Tabblad sluiten", "Close tab"))
+        chosen = menu.exec(self.tab_bar.mapToGlobal(pos))
+        if chosen == lock:
+            self.lock_tab(tab)
+        elif chosen == fav:
+            self.settings.remember(tab.path)
+            self.settings.set_favorite(tab.path, not favorite)
+            self.statusBar().showMessage(T("Staat nu als favoriet op het beginscherm.", "Now a favourite on the start screen.")
+                                         if not favorite else T("Geen favoriet meer.", "No longer a favourite."), 4000)
+        elif chosen == settings:
+            self.open_settings("database", tab)
+        elif chosen == close:
+            self.close_tab(tab)
+
     # ------------------------------------------------------------------ navigatie
 
     def show_start(self):
-        self.current_path = None
         self.start_page.set_recent(self.settings.recent)
         self.stack.setCurrentWidget(self.start_page)
+        self.tab_strip.setVisible(bool(self.tabs))
+        self.ribbon.set_vault_open(False)
         self.setWindowTitle("NVict Pass")
 
     def show_unlock(self, path: str):
-        if not Path(path).exists():
-            QMessageBox.warning(self, "NVict Pass", T(
-                f"Het bestand is niet gevonden:\n{path}\n\nStaat het in een cloudmap die nog niet is bijgewerkt?",
-                f"The file was not found:\n{path}\n\nIs it in a cloud folder that has not synced yet?"))
-            self.show_start()
-            return
-        self.current_path = path
         recent = self.settings.find_recent(path)
         hello_state = hello.status(path, self.settings.hello_days) if self.hello_available else "none"
         if hello_state == "expired":
@@ -173,22 +409,64 @@ class MainWindow(QMainWindow):
             path, recent.keyfile if recent else "", hello_state, self.hello_available,
             recent.use_hello if recent else self.hello_available, self.settings.hello_days)
         self.stack.setCurrentWidget(self.unlock_page)
+        self.tab_strip.setVisible(True)
+        self.ribbon.set_vault_open(False)
         self.setWindowTitle(f"NVict Pass — {Path(path).stem}")
+        if not Path(path).exists():
+            self.unlock_page.show_error(T(
+                "Het bestand is niet gevonden. Staat het in een cloudmap die nog niet is bijgewerkt?",
+                "The file was not found. Is it in a cloud folder that has not synced yet?"))
+            return
         if hello_state == "valid" and path not in self._hello_auto_tried and self.isActiveWindow():
             self._hello_auto_tried.add(path)
             QTimer.singleShot(300, self._unlock_with_hello)
 
     def _show_vault(self, select: str | None = None, group: str | None = None):
-        self.vault_page.set_data(self.vault.name, self.current_path or "", self.settings.recent,
-                                 self.vault.groups(), self.vault.entries(), select, group, len(self.vault.trash()),
-                                 tags=self.vault.tags(), used=self.settings.used_at, sort=self.settings.sort)
+        """De kluis van het tabblad in beeld (opnieuw) tonen. Staat Instellingen open, dan blijft die in beeld."""
+        vault = self.vault
+        if vault is None or vault.locked:
+            return
+        self.vault_page.set_data(vault.groups(), vault.entries(), select, group, len(vault.trash()),
+                                 tags=vault.tags(), used=self.settings.used_at, sort=self.settings.sort)
+        self._update_tab(self.tab)
+        if self.stack.currentWidget() is self.settings_page:
+            return
+        switching = self.stack.currentWidget() is not self.vault_page
         self.stack.setCurrentWidget(self.vault_page)
-        self.setWindowTitle(f"NVict Pass — {self.vault.name}")
-        self.vault_page.search.setFocus()
+        self.tab_strip.setVisible(True)
+        self.ribbon.set_vault_open(True)
+        self.setWindowTitle(f"NVict Pass — {vault.name}")
+        if switching:
+            self.vault_page.search.setFocus()
+
+    # ------------------------------------------------------------------ instellingen
+
+    def open_settings(self, tab_name: str | None = None, target: DbTab | None = None) -> None:
+        if self.stack.currentWidget() is not self.settings_page:
+            if self._shown_tab is not None and self._shown_tab.vault is not None:
+                self._shown_tab.view = self.vault_page.save_view()
+        self.settings_page.open(tab_name, target or self.tab)
+        self.stack.setCurrentWidget(self.settings_page)
+        self.tab_strip.setVisible(False)
+        self.ribbon.set_vault_open(False)
+        self.ribbon.set_settings_shown(True)
+        self.setWindowTitle(T("NVict Pass — Instellingen", "NVict Pass — Settings"))
+        self.settings_page.setFocus()
+
+    def close_settings(self) -> None:
+        if self.stack.currentWidget() is not self.settings_page:
+            return
+        self.ribbon.set_settings_shown(False)
+        self.stack.setCurrentWidget(self.start_page)   # tijdelijk: _tab_changed kiest de juiste pagina
+        self._shown_tab = None
+        if self.tabs:
+            self._tab_changed(self.tab_bar.currentIndex())
+        else:
+            self.show_start()
 
     def _hello_checked(self, available):
         self.hello_available = bool(available)
-        if self.stack.currentWidget() is self.unlock_page and self.current_path:
+        if self.stack.currentWidget() is self.unlock_page and self.current_path and self.vault is None:
             self.show_unlock(self.current_path)
 
     # ------------------------------------------------------------------ taken
@@ -259,21 +537,29 @@ class MainWindow(QMainWindow):
                 self.unlock_page.show_error(T("Het sleutelbestand is niet te lezen. Kies het opnieuw of herstel het met je noodblad.",
                                               "The key file cannot be read. Choose it again or restore it with your emergency sheet."))
                 return
-        path = self.current_path
+        tab = self.tab
+        if tab is None:
+            return
+        path = tab.path
         composite = composite_key(password, keyfile_bytes)
         recent = self.settings.find_recent(path)
         wants_hello = self.hello_available and (enroll_hello or bool(recent and recent.use_hello))
         self.unlock_page.set_busy(True)
 
         def done(vault):
-            self._unlocked(vault, keyfile_path, wants_hello, enroll=wants_hello)
+            self._unlocked(tab, vault, keyfile_path, wants_hello, enroll=wants_hello)
 
-        self._run(Vault.open, path, composite, on_done=done, on_error=self._unlock_failed)
+        def failed(exc):
+            if tab is self.tab and self.stack.currentWidget() is self.unlock_page:
+                self._unlock_failed(exc)
+
+        self._run(Vault.open, path, composite, on_done=done, on_error=failed)
 
     def _unlock_with_hello(self):
-        path = self.current_path
-        if not path or self._busy:
+        tab = self.tab
+        if tab is None or tab.vault is not None or self._busy or self.stack.currentWidget() is not self.unlock_page:
             return
+        path = tab.path
         self.unlock_page.set_busy(True, T("Bevestig met Windows Hello…", "Confirm with Windows Hello…"))
         recent = self.settings.find_recent(path)
 
@@ -281,9 +567,13 @@ class MainWindow(QMainWindow):
             return Vault.open(path, hello.unlock(path))
 
         def done(vault):
-            self._unlocked(vault, recent.keyfile if recent else "", True, enroll=False)
+            self._unlocked(tab, vault, recent.keyfile if recent else "", True, enroll=False)
 
         def failed(exc):
+            if tab is not self.tab or self.stack.currentWidget() is not self.unlock_page:
+                if isinstance(exc, WrongKeyError):
+                    hello.forget(path)
+                return
             if isinstance(exc, hello.HelloCanceled):
                 self.unlock_page.set_busy(False)
                 self.unlock_page.message.setText("")
@@ -305,24 +595,37 @@ class MainWindow(QMainWindow):
         else:
             self.unlock_page.show_error(T(f"Openen is niet gelukt: {exc}", f"Opening failed: {exc}"))
 
-    def _unlocked(self, vault: Vault, keyfile_path: str, use_hello: bool, enroll: bool):
-        self.vault = vault
+    def _unlocked(self, tab: DbTab, vault: Vault, keyfile_path: str, use_hello: bool, enroll: bool):
+        if tab not in self.tabs or tab.vault is not None:
+            vault.lock()      # het tabblad is intussen gesloten (of al open)
+            return
+        tab.vault = vault
+        tab.view = {}         # bij het openen staan alle mappen dicht
         vault.auto_backup_dir = Path(self.settings.auto_backup_dir) if self.settings.auto_backup_dir else None
-        self.current_path = str(vault.path)
-        self.settings.remember(self.current_path, keyfile=keyfile_path or "", use_hello=use_hello)
-        self._show_vault()
+        tab.path = str(vault.path)
+        self.settings.remember(tab.path, keyfile=keyfile_path or "", use_hello=use_hello)
+        self._update_tab(tab)
+        self._save_tabs()
+        if tab is self.tab:
+            self._shown_tab = tab
+            look.set_look(self.settings, self._custom_icon)
+            self.vault_page.clear()
+            self._show_vault()
+        elif self.stack.currentWidget() is self.settings_page:
+            self.settings_page.build()
         self._restart_autolock()
         self.refresh_timer.start()
         to_background, self._to_background_after_unlock = self._to_background_after_unlock, False
         if enroll:
-            self._enroll_hello()
+            self._enroll_hello(tab)
         elif to_background:
             self._go_to_background()
 
-    def _enroll_hello(self):
-        if not self.vault:
+    def _enroll_hello(self, tab: DbTab | None = None):
+        tab = tab or self.tab
+        if tab is None or tab.vault is None:
             return
-        path, composite = self.current_path, self.vault.composite()
+        path, composite = tab.path, tab.vault.composite()
         self._run(hello.enroll, path, composite,
                   on_done=lambda _: self.statusBar().showMessage(
                       T("Windows Hello is ingesteld voor deze database.", "Windows Hello is set up for this database."), 6000),
@@ -347,32 +650,70 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ vergrendelen
 
     def lock(self):
+        """Alle databases vergrendelen (automatisch vergrendelen, Ctrl+L, Windows vergrendelt, systeemvak)."""
         if self._busy:
             self._lock_pending = True
             return
+        for tab in list(self.tabs):
+            self._lock_vault(tab)
+        self._after_lock()
+        self._locked_view()
+
+    def lock_tab(self, tab: DbTab | None):
+        """Alleen deze database vergrendelen; de andere tabbladen blijven open."""
+        if tab is None or tab.vault is None:
+            return
+        if self._busy:
+            QTimer.singleShot(300, lambda: self.lock_tab(tab))
+            return
+        self._lock_vault(tab)
+        self._after_lock()
+        self._locked_view()
+
+    def _lock_vault(self, tab: DbTab) -> None:
+        if tab.vault is not None:
+            tab.vault.lock()
+            tab.vault = None
+        tab.view = {}
+        self._hello_auto_tried.add(tab.path)   # na vergrendelen niet meteen weer Hello tonen
+        self._update_tab(tab)
+
+    def _after_lock(self) -> None:
+        """Opruimen als er geen database meer open is."""
+        self.clipboard.clear()
+        if self.unlocked_vaults():
+            return
         self.autolock_timer.stop()
         self.refresh_timer.stop()
-        self.clipboard.clear()
         _clear_temp_attachments()
-        if self.vault:
-            self.vault.lock()
-            self.vault = None
-        look.set_look(self.settings, self._custom_icon)   # pictogrammen van deze database uit het geheugen
         winutil.keep_display_on(False)
-        self.vault_page.clear()
-        if self.current_path and Path(self.current_path).exists():
-            self._hello_auto_tried.add(self.current_path)  # na vergrendelen niet meteen weer Hello tonen
-            self.show_unlock(self.current_path)
-        else:
+
+    def _locked_view(self) -> None:
+        """Na het vergrendelen: het tabblad in beeld toont het ontgrendelscherm (Instellingen blijft open)."""
+        look.set_look(self.settings, self._custom_icon)   # pictogrammen van deze database uit het geheugen
+        if self.stack.currentWidget() is self.settings_page:
+            self.settings_page.build()
+            return
+        tab = self.tab
+        if tab is None:
             self.show_start()
+        elif tab.vault is None:
+            self.vault_page.clear()
+            self._shown_tab = tab
+            self.show_unlock(tab.path)
+
+    def restart_autolock(self):
+        self._restart_autolock()
 
     def _restart_autolock(self):
         minutes = int(self.settings.autolock_minutes)
-        if self.vault and minutes > 0:
+        if self.unlocked_vaults() and minutes > 0:
             self.autolock_timer.start(minutes * 60_000)
+        else:
+            self.autolock_timer.stop()
 
     def eventFilter(self, obj, event):
-        if self.vault and event.type() in _ACTIVITY_EVENTS:
+        if event.type() in _ACTIVITY_EVENTS and self.autolock_timer.isActive():
             self._restart_autolock()
         if event.type() == QEvent.Type.Show and isinstance(obj, QWidget) and obj.isWindow():
             # elk venster en elke dialoog: niet in schermafbeeldingen of opnames (tenzij toegestaan)
@@ -430,12 +771,12 @@ class MainWindow(QMainWindow):
         if event.type() == QEvent.Type.WindowStateChange:
             self._window_timer.start()
         if event.type() == QEvent.Type.WindowStateChange and self.isMinimized():
-            if self.settings.lock_on_minimize and self.vault:
+            if self.settings.lock_on_minimize and self.unlocked_vaults():
                 self.lock()
         elif event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
-            if self.vault:
+            if self.unlocked_vaults():
                 self._refresh()
-            elif (self.stack.currentWidget() is self.unlock_page and self.current_path
+            if (not self.vault and self.stack.currentWidget() is self.unlock_page and self.current_path
                   and self.current_path not in self._hello_auto_tried and self.unlock_page.hello_button.isVisible()):
                 self._hello_auto_tried.add(self.current_path)
                 QTimer.singleShot(200, self._unlock_with_hello)
@@ -477,7 +818,7 @@ class MainWindow(QMainWindow):
 
     def hideEvent(self, event):
         # venster gesloten of geminimaliseerd zonder te ontgrendelen: een latere ontgrendeling houdt het venster in beeld
-        if not self.vault:
+        if not self.unlocked_vaults():
             self._to_background_after_unlock = False
         super().hideEvent(event)
 
@@ -491,7 +832,7 @@ class MainWindow(QMainWindow):
                 pass
 
     def nativeEvent(self, event_type, message):
-        if sys.platform == "win32" and self.vault:
+        if sys.platform == "win32" and self.unlocked_vaults():
             try:
                 from ctypes import wintypes
                 msg = wintypes.MSG.from_address(int(message))
@@ -516,7 +857,7 @@ class MainWindow(QMainWindow):
         self.tray.setToolTip("NVict Pass")
         menu = QMenu()
         menu.addAction(T("NVict Pass openen", "Open NVict Pass")).triggered.connect(self.bring_to_front)
-        menu.addAction(T("Vergrendelen", "Lock")).triggered.connect(self.lock)
+        menu.addAction(T("Alles vergrendelen", "Lock all")).triggered.connect(self.lock)
         menu.addSeparator()
         menu.addAction(T("Afsluiten", "Quit")).triggered.connect(self.quit)
         self._tray_menu = menu
@@ -540,8 +881,11 @@ class MainWindow(QMainWindow):
     def _prepare_exit(self):
         self._quitting = True
         self.clipboard.clear()
-        if self.vault and not self._busy:
-            self.vault.lock()
+        if not self._busy:
+            for tab in self.tabs:
+                if tab.vault is not None:
+                    tab.vault.lock()
+                    tab.vault = None
 
     def closeEvent(self, event):
         self._save_window()
@@ -554,7 +898,7 @@ class MainWindow(QMainWindow):
             # Het kruisje sluit alleen het venster; NVict Pass blijft actief voor de browser
             event.ignore()
             self.hide()
-            if self.settings.lock_on_minimize and self.vault:
+            if self.settings.lock_on_minimize and self.unlocked_vaults():
                 self.lock()
             if not self._tray_told:
                 self._tray_told = True
@@ -565,9 +909,11 @@ class MainWindow(QMainWindow):
             return
         self.clipboard.clear()
         _clear_temp_attachments()
-        if self.vault:
-            self.vault.lock()
-            self.vault = None
+        self._save_tabs()
+        for tab in self.tabs:
+            if tab.vault is not None:
+                tab.vault.lock()
+                tab.vault = None
         if self.tray is not None:
             self.tray.hide()
         if self._session_registered:
@@ -581,29 +927,33 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ synchroniseren
 
     def _refresh(self):
-        if not self.vault or self._busy:
+        """Wijzigingen van een ander apparaat ophalen, voor elke open database."""
+        if self._busy:
             return
-        vault = self.vault
-        try:
-            if not vault.has_changed_on_disk():
-                return
-        except OSError:
-            return  # cloudmap of netwerk even niet bereikbaar
+        for tab in self.tabs:
+            vault = tab.vault
+            if vault is None or vault.locked:
+                continue
+            try:
+                if not vault.has_changed_on_disk():
+                    continue
+            except OSError:
+                continue  # cloudmap of netwerk even niet bereikbaar
 
-        def done(result):
-            if result is not None and self.vault is vault:
-                self._show_vault()
-                if result.changed:
-                    self.statusBar().showMessage(T("Wijzigingen van een ander apparaat zijn opgehaald.",
-                                                   "Changes from another device were loaded."), 6000)
+            def done(result, tab=tab, vault=vault):
+                if result is not None and tab.vault is vault and tab is self.tab:
+                    self._show_vault()
+                    if result.changed:
+                        self.statusBar().showMessage(T("Wijzigingen van een ander apparaat zijn opgehaald.",
+                                                       "Changes from another device were loaded."), 6000)
 
-        def failed(exc):
-            if isinstance(exc, MasterKeyChangedElsewhere):
-                self._show_error(exc)
-            else:
-                self.statusBar().showMessage(T(f"Bijwerken niet gelukt: {exc}", f"Update failed: {exc}"), 6000)
+            def failed(exc):
+                if isinstance(exc, MasterKeyChangedElsewhere):
+                    self._show_error(exc)
+                else:
+                    self.statusBar().showMessage(T(f"Bijwerken niet gelukt: {exc}", f"Update failed: {exc}"), 6000)
 
-        self._run(vault.refresh, on_done=done, on_error=failed)
+            self._run(vault.refresh, on_done=done, on_error=failed)
 
     def _saved_message(self, outcome=None):
         if self.vault is not None and self.vault.auto_backup_error:
@@ -623,7 +973,8 @@ class MainWindow(QMainWindow):
             return
         dialog = dialogs.EntryDialog(self, clipboard=self.clipboard, groups=self.vault.groups(),
                                      group=self.vault_page.current_group(), tags=self.vault.tags())
-        if not dialog.exec():
+        vault = self.vault
+        if not dialog.exec() or vault.locked:
             return
         v = dialog.values()
 
@@ -631,8 +982,8 @@ class MainWindow(QMainWindow):
             self._show_vault(uid, v["group"])
             self._saved_message()
 
-        self._run(self.vault.add, v["title"], v["username"], v["password"], v["url"], v["notes"], v["fields"], v["group"],
-                  v["icon"] or 0, v["tags"], v["expires"], on_done=done, busy_text=T("Opslaan…", "Saving…"))
+        self._run(vault.add, v["title"], v["username"], v["password"], v["url"], v["notes"], v["fields"], v["group"],
+                  v["icon"] or 0, v["tags"], v["expires"], v["attachments"], on_done=done, busy_text=T("Opslaan…", "Saving…"))
 
     def edit_entry(self, uid: str):
         if not self.vault or self._busy or not uid:
@@ -642,8 +993,10 @@ class MainWindow(QMainWindow):
         except VaultError as exc:
             self._show_error(exc)
             return
-        dialog = dialogs.EntryDialog(self, entry, clipboard=self.clipboard, groups=self.vault.groups(), tags=self.vault.tags())
-        if not dialog.exec():
+        vault = self.vault
+        dialog = dialogs.EntryDialog(self, entry, clipboard=self.clipboard, groups=vault.groups(), tags=vault.tags(),
+                                     load_attachment=lambda att_id: vault.attachment(uid, att_id))
+        if not dialog.exec() or vault.locked:
             return
         v = dialog.values()
 
@@ -651,8 +1004,9 @@ class MainWindow(QMainWindow):
             self._show_vault(uid)
             self._saved_message()
 
-        self._run(self.vault.update, uid, v["title"], v["username"], v["password"], v["url"], v["notes"], v["fields"],
-                  v["group"], v["icon"], v["tags"], v["expires"], on_done=done, busy_text=T("Opslaan…", "Saving…"))
+        self._run(vault.update, uid, v["title"], v["username"], v["password"], v["url"], v["notes"], v["fields"],
+                  v["group"], v["icon"], v["tags"], v["expires"], v["attachments"], on_done=done,
+                  busy_text=T("Opslaan…", "Saving…"))
 
     def delete_entry(self, uid: str):
         if not self.vault or self._busy or not uid:
@@ -660,8 +1014,8 @@ class MainWindow(QMainWindow):
         entry = self.vault.get(uid)
         answer = QMessageBox.question(
             self, T("Verwijderen", "Delete"),
-            T(f"'{entry.title}' naar de prullenbak verplaatsen? Terugzetten kan via Menu › Prullenbak.",
-              f"Move '{entry.title}' to the recycle bin? You can restore it via Menu › Recycle bin."),
+            T(f"'{entry.title}' naar de prullenbak verplaatsen? Terugzetten kan via de Prullenbak (lint of links onderaan).",
+              f"Move '{entry.title}' to the recycle bin? You can restore it via the Recycle bin (ribbon or bottom left)."),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return
@@ -722,8 +1076,8 @@ class MainWindow(QMainWindow):
         elif action == "delete" and group:
             answer = QMessageBox.question(
                 self, T("Groep verwijderen", "Delete group"),
-                T(f"Groep '{group.name}' met alles erin naar de prullenbak verplaatsen? Terugzetten kan via Menu › Prullenbak.",
-                  f"Move group '{group.name}' with everything in it to the recycle bin? You can restore it via Menu › Recycle bin."))
+                T(f"Groep '{group.name}' met alles erin naar de prullenbak verplaatsen? Terugzetten kan via de Prullenbak.",
+                  f"Move group '{group.name}' with everything in it to the recycle bin? You can restore it via the Recycle bin."))
             if answer != QMessageBox.StandardButton.Yes:
                 return
 
@@ -761,53 +1115,36 @@ class MainWindow(QMainWindow):
     def _attachment_action(self, action: str, uid: str, attachment_id: int):
         if not self.vault or self._busy or not uid:
             return
+        vault = self.vault
         if action == "add":
-            path, _ = QFileDialog.getOpenFileName(self, T("Bijlage toevoegen", "Add attachment"))
-            if not path:
+            paths = attachments.choose_files(self)
+            files = [(Path(p).name, data) for p in paths if (data := attachments.read_file(self, p)) is not None]
+            if not files:
                 return
-            try:
-                data = Path(path).read_bytes()
-            except OSError as exc:
-                QMessageBox.critical(self, "NVict Pass", str(exc))
-                return
-            if len(data) > 20 * 1024 * 1024:
-                QMessageBox.warning(self, "NVict Pass", T(
-                    "Dit bestand is groter dan 20 MB. Grote bijlagen maken de database traag om te synchroniseren.",
-                    "This file is larger than 20 MB. Large attachments make the database slow to sync."))
-                return
-            self._run(self.vault.add_attachment, uid, Path(path).name, data,
-                      on_done=lambda _: (self._show_vault(uid), self._saved_message()), busy_text=T("Opslaan…", "Saving…"))
+
+            def add_all():
+                for name, data in files:
+                    vault.add_attachment(uid, name, data)
+            self._run(add_all, on_done=lambda _: (self._show_vault(uid), self._saved_message()),
+                      busy_text=T("Opslaan…", "Saving…"))
             return
         try:
-            name, data = self.vault.attachment(uid, attachment_id)
+            name, data = vault.attachment(uid, attachment_id)
         except VaultError as exc:
             self._show_error(exc)
             return
         if action == "open":
-            folder = _temp_attachments_dir() / uid
-            folder.mkdir(parents=True, exist_ok=True)
-            target = folder / _safe_filename(name)
-            try:
-                target.write_bytes(data)
-            except OSError as exc:
-                QMessageBox.critical(self, "NVict Pass", str(exc))
-                return
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
-            self.statusBar().showMessage(T("De tijdelijke kopie wordt gewist bij het vergrendelen.",
-                                           "The temporary copy is deleted when locking."), 6000)
+            if attachments.open_bytes(self, uid, name, data):
+                self.statusBar().showMessage(T("De tijdelijke kopie wordt gewist bij het vergrendelen.",
+                                               "The temporary copy is deleted when locking."), 6000)
         elif action == "save":
-            path, _ = QFileDialog.getSaveFileName(self, T("Bijlage opslaan", "Save attachment"), name)
-            if path:
-                try:
-                    Path(path).write_bytes(data)
-                    self.statusBar().showMessage(T("Bijlage opgeslagen.", "Attachment saved."), 4000)
-                except OSError as exc:
-                    QMessageBox.critical(self, "NVict Pass", str(exc))
+            if attachments.save_bytes(self, name, data):
+                self.statusBar().showMessage(T("Bijlage opgeslagen.", "Attachment saved."), 4000)
         elif action == "delete":
             answer = QMessageBox.question(self, T("Bijlage verwijderen", "Delete attachment"),
                                           T(f"Bijlage '{name}' verwijderen?", f"Delete attachment '{name}'?"))
             if answer == QMessageBox.StandardButton.Yes:
-                self._run(self.vault.delete_attachment, uid, attachment_id,
+                self._run(vault.delete_attachment, uid, attachment_id,
                           on_done=lambda _: (self._show_vault(uid), self._saved_message()), busy_text=T("Opslaan…", "Saving…"))
 
     def _open_url(self, uid: str):
@@ -835,10 +1172,13 @@ class MainWindow(QMainWindow):
                                                            f"The key file could not be saved: {exc}"))
                 return
         composite = composite_key(v["password"], keyfile_bytes)
-        self.current_path = str(v["path"])
 
         def done(vault):
-            self._unlocked(vault, v["keyfile_path"] or "", v["use_hello"], enroll=v["use_hello"])
+            tab = self.open_tab(str(vault.path))
+            if tab is None:
+                vault.lock()
+                return
+            self._unlocked(tab, vault, v["keyfile_path"] or "", v["use_hello"], enroll=v["use_hello"])
             self.statusBar().showMessage(T("Je database is klaar. Voeg je eerste wachtwoord toe met ＋ Nieuw.",
                                            "Your database is ready. Add your first password with ＋ New."), 8000)
 
@@ -850,7 +1190,7 @@ class MainWindow(QMainWindow):
                                               T("KeePass-database (*.kdbx);;Alle bestanden (*)",
                                                 "KeePass database (*.kdbx);;All files (*)"))
         if path:
-            self.show_unlock(path)
+            self.open_tab(path)
 
     def _forget_recent(self, path: str):
         self.settings.forget(path)
@@ -860,24 +1200,6 @@ class MainWindow(QMainWindow):
     def _set_favorite(self, path: str, favorite: bool):
         self.settings.set_favorite(path, favorite)
         self.start_page.set_recent(self.settings.recent)
-
-    def _switch(self, target: str):
-        """Naar een andere database: de open database wordt eerst vergrendeld."""
-        if self._busy:
-            return
-        if target == "open":
-            path, _ = QFileDialog.getOpenFileName(self, T("Database openen", "Open database"), "",
-                                                  T("KeePass-database (*.kdbx);;Alle bestanden (*)",
-                                                    "KeePass database (*.kdbx);;All files (*)"))
-            if not path:
-                return
-            target = path
-        self._close_vault()
-        if target == "new":
-            self.show_start()
-            self.new_database()
-        else:
-            self.show_unlock(target)
 
     def _custom_icon(self, icon_id: str) -> bytes | None:
         return self.vault.custom_icon(icon_id) if self.vault else None
@@ -994,6 +1316,9 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(T("Geëxporteerd. Verwijder het bestand zodra je het niet meer nodig hebt.",
                                        "Exported. Delete the file as soon as you no longer need it."), 8000)
 
+    def apply_look(self):
+        self._apply_look()
+
     def _apply_look(self):
         """Thema, accentkleur, tekstgrootte en lijstweergave meteen toepassen (zonder herstarten)."""
         for window in QApplication.topLevelWidgets():
@@ -1001,52 +1326,32 @@ class MainWindow(QMainWindow):
                 winutil.set_capture_hidden(window, not self.settings.allow_screenshots)
         theme.apply(QApplication.instance(), self.settings.theme, self.settings.accent, self.settings.text_size)
         look.set_look(self.settings, self._custom_icon)
-        self.vault_page.refresh_icons()
+        self._refresh_chrome_icons()
         self.vault_page.set_detail_position(self.settings.detail_position)
+        backup = Path(self.settings.auto_backup_dir) if self.settings.auto_backup_dir else None
+        for vault in self.unlocked_vaults():
+            vault.auto_backup_dir = backup
         if self.vault:
-            self.vault.auto_backup_dir = Path(self.settings.auto_backup_dir) if self.settings.auto_backup_dir else None
             self._show_vault(self.vault_page.selected_uuid(), self.vault_page.current_group())
 
-    def _close_vault(self):
-        self.autolock_timer.stop()
-        self.refresh_timer.stop()
-        self.clipboard.clear()
-        _clear_temp_attachments()
-        if self.vault:
-            self.vault.lock()
-            self.vault = None
-        look.set_look(self.settings, self._custom_icon)   # pictogrammen van deze database uit het geheugen
-        self.vault_page.clear()
-
-    # ------------------------------------------------------------------ menu
+    # ------------------------------------------------------------------ lint
 
     def _menu(self, key: str):
         if key == "settings":
-            if dialogs.SettingsDialog(self, self.settings, self.hello_available).exec():
-                self._apply_look()
-                if self.tray is not None:
-                    self.tray.setVisible(self.settings.close_to_tray)
-            self._restart_autolock()
-        elif key == "quit":
-            self.quit()
-        elif key == "about":
-            dialogs.AboutDialog(self).exec()
-        elif key == "updates":
-            updates.check(self, silent=False, before_install=self._prepare_exit)
-        elif key == "browser":
-            self._browser_settings()
-        elif not self.vault:
+            if self.stack.currentWidget() is self.settings_page:
+                self.close_settings()
+            else:
+                self.open_settings()
             return
-        elif key == "sheet":
-            recent = self.settings.find_recent(self.current_path)
-            keyfile_path = recent.keyfile if recent else ""
-            print_sheet(self, self.vault.name, self.current_path, keyfile_path or None, key_for_sheet(keyfile_path))
-        elif key == "share":
-            self._share()
-        elif key == "master":
-            self._change_master()
-        elif key == "hello":
-            self._hello_settings()
+        if key == "quit":
+            self.quit()
+            return
+        if self.stack.currentWidget() is self.settings_page:
+            self.close_settings()
+        if not self.vault:
+            return
+        if key == "sheet":
+            self.database_action("sheet", self.tab)
         elif key == "trash":
             self._trash()
         elif key == "health":
@@ -1055,45 +1360,64 @@ class MainWindow(QMainWindow):
             self._import()
         elif key == "export":
             self._export()
-        elif key == "favorite":
-            recent = self.settings.find_recent(self.current_path)
-            favorite = not (recent and recent.favorite)
-            self.settings.set_favorite(self.current_path, favorite)
-            self._show_vault(self.vault_page.selected_uuid())
-            self.statusBar().showMessage(T("Staat nu als favoriet op het beginscherm.", "Now a favourite on the start screen.")
-                                         if favorite else T("Geen favoriet meer.", "No longer a favourite."), 4000)
 
-    def _share(self):
-        dialog = dialogs.ShareDialog(self, Path(self.current_path))
+    def check_updates_now(self):
+        updates.check(self, silent=False, before_install=self._prepare_exit)
+
+    def show_about(self):
+        dialogs.AboutDialog(self).exec()
+
+    def database_action(self, key: str, tab: DbTab | None) -> None:
+        """Instellingen › Database: hoofdwachtwoord, Windows Hello, apparaten en noodblad van één database."""
+        if tab is None or tab not in self.tabs or tab.vault is None or self._busy:
+            return
+        if key == "sheet":
+            recent = self.settings.find_recent(tab.path)
+            keyfile_path = recent.keyfile if recent else ""
+            print_sheet(self, tab.vault.name, tab.path, keyfile_path or None, key_for_sheet(keyfile_path))
+        elif key == "share":
+            self._share(tab)
+        elif key == "master":
+            self._change_master(tab)
+        elif key == "hello":
+            self._hello_settings(tab)
+        if self.stack.currentWidget() is self.settings_page:
+            self.settings_page.build()
+
+    def _share(self, tab: DbTab):
+        dialog = dialogs.ShareDialog(self, Path(tab.path))
         dialog.exec()
-        if dialog.moved_to:
-            old = self.current_path
+        if dialog.moved_to and tab.vault is not None:
+            old = tab.path
             recent = self.settings.find_recent(old)
             self.settings.forget(old)
             hello.forget(old)
-            self.vault.path = dialog.moved_to
-            self.current_path = str(dialog.moved_to)
+            tab.vault.path = dialog.moved_to
+            tab.path = str(dialog.moved_to)
+            self._update_tab(tab)
+            self._save_tabs()
             use_hello = bool(recent and recent.use_hello and self.hello_available)
-            self.settings.remember(self.current_path, keyfile=recent.keyfile if recent else "", use_hello=use_hello)
+            self.settings.remember(tab.path, keyfile=recent.keyfile if recent else "", use_hello=use_hello)
             QMessageBox.information(self, "NVict Pass", T(
                 f"De database staat nu hier:\n{dialog.moved_to}\n\nOpen dit bestand op je andere apparaten. "
                 "Print ook een nieuw noodblad, want de bestandslocatie is veranderd.",
                 f"The database is now here:\n{dialog.moved_to}\n\nOpen this file on your other devices. "
                 "Also print a new emergency sheet, because the file location has changed."))
             if use_hello:
-                self._enroll_hello()
+                self._enroll_hello(tab)
 
-    def _change_master(self):
-        recent = self.settings.find_recent(self.current_path)
+    def _change_master(self, tab: DbTab):
+        vault = tab.vault
+        recent = self.settings.find_recent(tab.path)
         current_keyfile = recent.keyfile if recent else ""
-        dialog = dialogs.ChangeMasterDialog(self, current_keyfile, Path(self.current_path).stem)
-        if not dialog.exec():
+        dialog = dialogs.ChangeMasterDialog(self, current_keyfile, Path(tab.path).stem)
+        if not dialog.exec() or vault.locked:
             return
         try:
             current_bytes = Path(current_keyfile).read_bytes() if current_keyfile else None
         except OSError:
             current_bytes = None
-        if composite_key(dialog.current.text(), current_bytes) != self.vault.composite():
+        if composite_key(dialog.current.text(), current_bytes) != vault.composite():
             QMessageBox.warning(self, "NVict Pass", T("Het huidige wachtwoord klopt niet.", "The current password is not correct."))
             return
         if dialog.kf_new.isChecked():
@@ -1106,16 +1430,16 @@ class MainWindow(QMainWindow):
 
         def done(_):
             use_hello = bool(recent and recent.use_hello and self.hello_available)
-            hello.forget(self.current_path)
-            self.settings.remember(self.current_path, keyfile=dialog.new_keyfile_path, use_hello=use_hello)
+            hello.forget(tab.path)
+            self.settings.remember(tab.path, keyfile=dialog.new_keyfile_path, use_hello=use_hello)
             QMessageBox.information(self, "NVict Pass", T(
                 "Het hoofdwachtwoord is gewijzigd. Print nu een nieuw noodblad en vernietig het oude.",
                 "The master password has been changed. Print a new emergency sheet now and destroy the old one."))
-            print_sheet(self, self.vault.name, self.current_path, dialog.new_keyfile_path or None, dialog.new_key)
+            print_sheet(self, vault.name, tab.path, dialog.new_keyfile_path or None, dialog.new_key)
             if use_hello:
-                self._enroll_hello()
+                self._enroll_hello(tab)
 
-        self._run(self.vault.change_master_key, new_composite, on_done=done, busy_text=T("Opslaan…", "Saving…"))
+        self._run(vault.change_master_key, new_composite, on_done=done, busy_text=T("Opslaan…", "Saving…"))
 
     # ------------------------------------------------------------------ browserkoppeling
 
@@ -1183,7 +1507,7 @@ class MainWindow(QMainWindow):
         self._run(fn, *args, on_done=on_done, on_error=on_error, busy_text=T("Opslaan…", "Saving…"))
 
     def after_browser_save(self):
-        if self.vault and not self.vault.locked:
+        if self.vault and not self.vault.locked and self.stack.currentWidget() is self.vault_page:
             self._show_vault(self.vault_page.selected_uuid())
             self.statusBar().showMessage(T("Opgeslagen vanuit de browser.", "Saved from the browser."), 5000)
 
@@ -1202,38 +1526,41 @@ class MainWindow(QMainWindow):
             return False
         return True
 
-    def _browser_settings(self):
-        dialog = dialogs.BrowserDialog(self, self.settings, browser_register.other_owner(), self.vault)
-        if not dialog.exec():
-            return
-        if dialog.enabled():
-            if self._start_browser_integration():
-                self.settings.browser_integration = True
-                self.statusBar().showMessage(T("Browserkoppeling staat aan.", "Browser integration is on."), 5000)
+    def browser_other_owner(self) -> str | None:
+        return browser_register.other_owner()
+
+    def set_browser_enabled(self, on: bool) -> bool:
+        """Instellingen › Browser: de koppeling aan of uit. False als aanzetten niet lukte."""
+        if on:
+            if not self._start_browser_integration():
+                return False
+            self.settings.browser_integration = True
+            self.statusBar().showMessage(T("Browserkoppeling staat aan.", "Browser integration is on."), 5000)
         else:
             self.browser.server.stop()
             browser_register.unregister()
             self.settings.browser_integration = False
         self.settings.save()
+        return True
 
-    def _hello_settings(self):
+    def _hello_settings(self, tab: DbTab):
         if not self.hello_available:
             QMessageBox.information(self, "NVict Pass", T(
                 "Windows Hello is op deze pc niet ingesteld. Stel het in via Instellingen > Accounts > Aanmeldingsopties.",
                 "Windows Hello is not set up on this PC. Set it up in Settings > Accounts > Sign-in options."))
             return
-        state = hello.status(self.current_path, self.settings.hello_days)
+        state = hello.status(tab.path, self.settings.hello_days)
         if state == "valid":
             answer = QMessageBox.question(self, "Windows Hello", T(
                 "Windows Hello is ingesteld voor deze database. Uitschakelen?",
                 "Windows Hello is set up for this database. Turn it off?"))
             if answer == QMessageBox.StandardButton.Yes:
-                hello.forget(self.current_path)
-                self.settings.remember(self.current_path, use_hello=False)
+                hello.forget(tab.path)
+                self.settings.remember(tab.path, use_hello=False)
         else:
             answer = QMessageBox.question(self, "Windows Hello", T(
                 "Deze database voortaan ontgrendelen met Windows Hello (vingerafdruk, gezicht of pincode)?",
                 "Unlock this database with Windows Hello (fingerprint, face or PIN) from now on?"))
             if answer == QMessageBox.StandardButton.Yes:
-                self.settings.remember(self.current_path, use_hello=True)
-                self._enroll_hello()
+                self.settings.remember(tab.path, use_hello=True)
+                self._enroll_hello(tab)

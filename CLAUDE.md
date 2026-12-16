@@ -45,7 +45,10 @@ Android-app in één repo. Gestart 12-12-2026.
 ## Functies (wens Neil 12-12-2026, Android én Windows)
 
 - **Groepen/mappen** (ook geneste uit KeePass), extra velden (`CustomField`, geheim = beschermd), notities en
-  bijlagen (Windows: openen/opslaan/toevoegen/verwijderen; Android: openen/opslaan).
+  bijlagen (Windows: openen/opslaan/toevoegen/verwijderen, ook in het venster Bewerken en bij een nieuw item, met slepen;
+  bewaard samen met Opslaan via `Vault.add/update(attachments=[NewAttachment])`; `ui/attachments.py`, max. 20 MB per
+  bestand; Android: openen/opslaan). Extra velden in het bewerkvenster = rij met twee invulvelden (geen tabel meer: daarin
+  was het typen niet te zien, gemeld door Neil 16-12-2026).
 - **Uiterlijk** (wens Neil 12-12-2026, gekozen: thema + echt zwart, accentkleur, lijstweergave, pictogrammen per item):
   per toestel, niet in de database. Thema system/light/dark/black; accent blue/purple/green/orange/red/graphite (Android
   ook `dynamic`, Material You vanaf Android 12; "blauw" zonder "NVict", wens Neil); tekstgrootte small/normal/large/
@@ -78,7 +81,16 @@ Android-app in één repo. Gestart 12-12-2026.
   verwijderen, legen. Iets in de prullenbak nogmaals verwijderen = definitief. Samenvoegen volgt ook verplaatste
   groepen en neemt de prullenbak van de andere kant over als deze er geen heeft.
 - Samenvoegen (beide kanten): verplaatsing naar een andere groep reist mee via `LocationChanged`.
-- **Meerdere databases**: favorieten (`favorite` in de recente lijst), wisselen via de databasenaam bovenaan.
+- **Meerdere databases** (wens Neil 16-12-2026, versie 1.1.0): elke database in een eigen tabblad onder het lint
+  (`MainWindow.tabs` = lijst `DbTab(path, vault, view)`, QTabBar `dbtabs` + knop "+" met recente bestanden), meerdere tegelijk
+  ontgrendeld. Open tabbladen worden onthouden (`settings.open_tabs`/`active_tab`). `MainWindow.vault` = database van het
+  tabblad vooraan; `unlocked_vaults()` = alle open. Vergrendelen-knop heeft een menu "Deze database" / "Alle databases";
+  Ctrl+L, automatisch vergrendelen, minimaliseren en slaapstand vergrendelen alles. Browser: koppelen en hash gaan over
+  `browser_vault()` (tabblad vooraan, anders de eerste open); `get-logins`/`passkeys-get` zoeken in alle ontgrendelde
+  databases waarmee de browser gekoppeld is (groep "<database> / …" als er meer zijn), `set-login` zoekt het item in elke
+  gekoppelde database. Favorieten (`favorite` in de recente lijst) staan nog op het beginscherm.
+- **Zoeken** (wens Neil 16-12-2026) vindt ook mappen (bovenaan, `_GROUP_PREFIX`; klik = map openen), alleen in de database
+  van het tabblad vooraan.
 - **Hoofdwachtwoord nooit meer vragen**: `hello_days`/`biometricDays` = 0.
 - **Duidelijke lijst**: gekleurd rondje met de eerste letter (kleur = Java `hashCode` van de titel, gelijk op beide)
   of een eenvoudig pictogram; streep in de groepskleur; ★ = vastgezet; ⚠ = verlopen.
@@ -150,9 +162,13 @@ Android-app in één repo. Gestart 12-12-2026.
     KeePassXC); een gekoppelde app op Android wordt herkend aan de pakketnaam; geheimen staan als gewone tekst in het
     werkgeheugen zolang de kluis open is.
 
-- **Hoofdvenster Windows (wens Neil 13-12-2026):** bovenaan een lint met alle menu-onderdelen (`VaultPage`, objectnaam
-  `ribbon`; er is geen knop "Menu" meer), daaronder links Nieuw / Groep / Generator / Vergrendelen, dan zoeken en de
-  databasenaam. `VaultPage.refresh_icons()` tekent de pictogrammen opnieuw na een themawissel (daardoor waren ze in het
+- **Hoofdvenster Windows (wens Neil 13-12-2026, aangepast 16-12-2026):** bovenaan het lint (`pages.Ribbon`, in het
+  hoofdvenster, ook op het begin- en ontgrendelscherm): Controle / Prullenbak / Noodblad | Importeren / Exporteren |
+  Instellingen / Afsluiten. **Niets met instellingen in het lint** (wens Neil): alles staat op de pagina Instellingen
+  (`ui/settings_page.py`, tabbladen Uiterlijk / Beveiliging / Database / Browser / Algemeen zoals in IDP lite; geen knop
+  Opslaan, elke wijziging geldt meteen; tabblad Database kiest de open database en heeft hoofdwachtwoord, Windows Hello,
+  apparaten, noodblad, favoriet). Daaronder de tabbladen van de databases, dan Nieuw / Groep / Generator / Vergrendelen en
+  zoeken. `VaultPage.refresh_icons()` tekent de pictogrammen opnieuw na een themawissel (daardoor waren ze in het
   lichte thema bijna onzichtbaar). Gegevens van het item: `settings.detail_position` right / bottom / hidden
   (`set_detail_position`, binnenste splitter `content`). Instellingen › Beveiliging gebruikt alleen keuzelijsten (geen
   getalvelden). Pijltjes van keuzelijsten en getalvelden zijn eigen afbeeldingen in de tekstkleur (`theme._arrow_files`,
@@ -203,7 +219,8 @@ Android-app in één repo. Gestart 12-12-2026.
 - Android: testversie 1.0.2 crashte bij Database openen; opgelost (fragment). Latere functies zijn gebouwd en door de
   tests, **niet op een toestel getest** (groepen, bijlagen, invuldienst, passkeys, wisselen, wachtwoord wijzigen).
   Wel bevestigd door Neil (14-12-2026): op de telefoon inloggen met een passkey die op de pc is aangemaakt.
-- Versie staat op 1.0.0 en is nog niet online gezet; het versienummer alleen wijzigen na overleg met Neil.
+- Versie 1.1.0 (16-12-2026, keuze Neil): tabbladen, instellingenpagina, zoeken naar mappen, bijlagen in Bewerken. Het
+  versienummer alleen wijzigen na overleg met Neil.
 - De keystore staat ook op de NAS: de map `NVictPython` op Neils pc (met `NVict-Pass\signing\nvict-pass.jks`) wordt naar de
   NAS gesynchroniseerd (Neil, 13-12-2026).
 - Website (13-12-2026): in de lokale map `nvict-web` staan `nvict-pass.html` + `nvict-pass.css` (opzet van

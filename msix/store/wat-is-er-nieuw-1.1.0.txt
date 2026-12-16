@@ -1,0 +1,13 @@
+Nederlands:
+- Meerdere databases tegelijk open, elk in een eigen tabblad.
+- Instellingen op één pagina met tabbladen; wijzigingen gelden meteen.
+- Zoeken vindt ook mappen.
+- Bijlagen toevoegen in het venster Bewerken, ook door bestanden te slepen.
+- Extra velden zijn tijdens het typen goed te zien.
+
+English:
+- Open several databases at once, each in its own tab.
+- Settings on one page with tabs; changes apply immediately.
+- Search also finds folders.
+- Add attachments in the Edit window, also by dragging files.
+- Extra fields are clearly visible while typing.

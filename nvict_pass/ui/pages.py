@@ -445,65 +445,32 @@ class DetailPanel(QWidget):
         return box
 
 
-class VaultPage(QWidget):
-    addRequested = Signal()
-    editRequested = Signal(str)
-    deleteRequested = Signal(str)
-    copyField = Signal(str, str)
-    openUrl = Signal(str)
-    lockRequested = Signal()
-    generatorRequested = Signal()
-    menuAction = Signal(str)
-    groupAction = Signal(str, str)            # new/rename/move/delete, groep-uuid
-    attachmentAction = Signal(str, str, int)
-    switchRequested = Signal(str)             # pad, "open" (ander bestand) of "new"
-    favoriteRequested = Signal(str, bool)
-    historyRequested = Signal(str)
-    passkeyRemoveRequested = Signal(str)
-    sortChanged = Signal(str)
+class Ribbon(QWidget):
+    """Lint bovenaan het venster: wat je met de open database doet, plus Instellingen en Afsluiten.
+    Alles wat met instellingen te maken heeft staat in Instellingen (tabbladen), niet hier."""
+
+    action = Signal(str)
+    #: knoppen die een ontgrendelde database nodig hebben
+    VAULT_ACTIONS = {"health", "trash", "sheet", "import", "export"}
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._entries: list[EntryData] = []
-        self._groups: list[GroupData] = []
-        self._current_group: str | None = None
-        self._open: set[str] = set()   # groepen die de gebruiker heeft opengeklapt
-        self._root: str | None = None
-        self._recent: list = []
-        self._current_path = ""
-        self._trash_count = 0
-        self._used: dict = {}
-        self._sort = "name"
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-
-        # Lint: alles uit het menu direct zichtbaar, helemaal bovenaan
-        ribbon = QWidget()
-        ribbon.setObjectName("ribbon")
-        ribbon.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        rib = QHBoxLayout(ribbon)
+        self.setObjectName("ribbon")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        rib = QHBoxLayout(self)
         rib.setContentsMargins(12, 4, 12, 4)
         rib.setSpacing(2)
-        self._ribbon_buttons: list[tuple[QToolButton, str]] = []
+        self._buttons: dict[str, tuple[QToolButton, str]] = {}
         for key, icon, text, tip in (
-            ("share", "devices", T("Apparaten", "Devices"), T("Op meerdere apparaten gebruiken…", "Use on multiple devices…")),
-            ("sheet", "print", T("Noodblad", "Emergency sheet"), T("Noodblad afdrukken…", "Print emergency sheet…")),
-            ("master", "key", T("Hoofdwachtwoord", "Master password"), T("Hoofdwachtwoord wijzigen…", "Change master password…")),
-            ("hello", "fingerprint", "Windows Hello", T("Windows Hello voor deze database…", "Windows Hello for this database…")),
-            ("favorite", "star", T("Favoriet", "Favourite"), T("Favoriet op het beginscherm aan/uit", "Favourite on the start screen on/off")),
-            ("trash", "delete", T("Prullenbak", "Recycle bin"), T("Prullenbak…", "Recycle bin…")),
-            (None, None, None, None),
             ("health", "health_and_safety", T("Controle", "Check"), T("Wachtwoordcontrole…", "Password check…")),
+            ("trash", "delete", T("Prullenbak", "Recycle bin"), T("Prullenbak…", "Recycle bin…")),
+            ("sheet", "print", T("Noodblad", "Emergency sheet"), T("Noodblad afdrukken…", "Print emergency sheet…")),
+            (None, None, None, None),
             ("import", "file_download", T("Importeren", "Import"),
              T("Importeren uit CSV (Chrome, Edge, Firefox, Bitwarden…)…", "Import from CSV (Chrome, Edge, Firefox, Bitwarden…)…")),
             ("export", "file_upload", T("Exporteren", "Export"), T("Exporteren naar CSV…", "Export to CSV…")),
             (None, None, None, None),
-            ("browser", "extension", T("Browser", "Browser"), T("Browserkoppeling…", "Browser integration…")),
-            ("settings", "settings", T("Instellingen", "Settings"), T("Instellingen…", "Settings…")),
-            ("updates", "system_update", T("Updates", "Updates"), T("Controleren op updates", "Check for updates")),
-            ("about", "info", T("Over", "About"), T("Over NVict Pass", "About NVict Pass")),
-            (None, None, None, None),
+            ("settings", "settings", T("Instellingen", "Settings"), T("Instellingen", "Settings")),
             ("quit", "close", T("Afsluiten", "Quit"), T("NVict Pass helemaal afsluiten (Ctrl+Q)", "Quit NVict Pass completely (Ctrl+Q)")),
         ):
             if key is None:
@@ -519,12 +486,61 @@ class VaultPage(QWidget):
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
             button.setIconSize(QSize(22, 22))
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.clicked.connect(lambda _=False, k=key: self.menuAction.emit(k))
+            if key == "settings":
+                button.setCheckable(True)
+            button.clicked.connect(lambda _=False, k=key: self.action.emit(k))
             rib.addWidget(button)
-            self._ribbon_buttons.append((button, icon))
+            self._buttons[key] = (button, icon)
         rib.addStretch(1)
-        outer.addWidget(ribbon)
+        rib.addWidget(_logo(24))
         self.refresh_icons()
+
+    def refresh_icons(self) -> None:
+        """Pictogrammen opnieuw tekenen in de tekstkleur van het (nieuwe) thema."""
+        for button, icon in self._buttons.values():
+            button.setIcon(look.menu_icon(icon, 22, disabled=True))
+
+    def set_vault_open(self, unlocked: bool) -> None:
+        for key in self.VAULT_ACTIONS:
+            self._buttons[key][0].setEnabled(unlocked)
+
+    def set_settings_shown(self, shown: bool) -> None:
+        self._buttons["settings"][0].setChecked(shown)
+
+    def button(self, key: str) -> QToolButton:
+        return self._buttons[key][0]
+
+
+class VaultPage(QWidget):
+    addRequested = Signal()
+    editRequested = Signal(str)
+    deleteRequested = Signal(str)
+    copyField = Signal(str, str)
+    openUrl = Signal(str)
+    lockRequested = Signal()
+    lockAllRequested = Signal()
+    generatorRequested = Signal()
+    menuAction = Signal(str)
+    groupAction = Signal(str, str)            # new/rename/move/delete, groep-uuid
+    attachmentAction = Signal(str, str, int)
+    favoriteRequested = Signal(str, bool)
+    historyRequested = Signal(str)
+    passkeyRemoveRequested = Signal(str)
+    sortChanged = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._entries: list[EntryData] = []
+        self._groups: list[GroupData] = []
+        self._current_group: str | None = None
+        self._open: set[str] = set()   # groepen die de gebruiker heeft opengeklapt
+        self._root: str | None = None
+        self._trash_count = 0
+        self._used: dict = {}
+        self._sort = "name"
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
         body = QWidget()
         layout = QVBoxLayout(body)
@@ -543,26 +559,22 @@ class VaultPage(QWidget):
         gen = QPushButton(T("Generator", "Generator"))
         gen.clicked.connect(self.generatorRequested)
         top.addWidget(gen)
-        lock = QPushButton(T("🔒 Vergrendelen", "🔒 Lock"))
-        lock.setToolTip("Ctrl+L")
-        lock.clicked.connect(self.lockRequested)
+        lock = QPushButton(T("Vergrendelen", "Lock"))
+        lock.setIcon(look.menu_icon("lock", 16))
+        self._lock_button = lock
+        lock_menu = QMenu(lock)
+        lock_menu.addAction(look.menu_icon("lock"), T("Deze database vergrendelen", "Lock this database")).triggered.connect(
+            self.lockRequested)
+        lock_menu.addAction(look.menu_icon("lock"), T("Alle databases vergrendelen (Ctrl+L)", "Lock all databases (Ctrl+L)")
+                            ).triggered.connect(self.lockAllRequested)
+        lock.setMenu(lock_menu)
         top.addWidget(lock)
         top.addSpacing(12)
         self.search = QLineEdit()
-        self.search.setPlaceholderText(T("Zoeken in alle groepen… (Ctrl+F)", "Search all groups… (Ctrl+F)"))
+        self.search.setPlaceholderText(T("Zoeken in items en mappen… (Ctrl+F)", "Search items and folders… (Ctrl+F)"))
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda _t: self._fill_entries())
         top.addWidget(self.search, 1)
-        top.addSpacing(8)
-        top.addWidget(_logo(24))
-        self.db_button = QToolButton()
-        self.db_button.setObjectName("dbbutton")
-        self.db_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.db_button.setToolTip(T("Andere database kiezen", "Choose another database"))
-        self.db_menu = QMenu(self.db_button)
-        self.db_menu.aboutToShow.connect(self._fill_db_menu)
-        self.db_button.setMenu(self.db_menu)
-        top.addWidget(self.db_button)
         layout.addLayout(top)
 
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -627,7 +639,8 @@ class VaultPage(QWidget):
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         header.setHighlightSections(False)
-        self.table.doubleClicked.connect(lambda _: self._emit_selected(self.editRequested))
+        self.table.doubleClicked.connect(lambda _: self._activate())
+        self.table.clicked.connect(self._clicked)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._context_menu)
         self.table.selectionModel().selectionChanged.connect(self._selection_changed)
@@ -662,7 +675,7 @@ class VaultPage(QWidget):
         for keys, handler in (
             (QKeySequence.StandardKey.Find, lambda: (self.search.setFocus(), self.search.selectAll())),
             (QKeySequence.StandardKey.New, self.addRequested.emit),
-            ("Ctrl+L", self.lockRequested.emit),
+            ("Ctrl+L", self.lockAllRequested.emit),
             ("Ctrl+B", lambda: self._emit_field("username")),
             ("Ctrl+U", lambda: self._emit_selected(self.openUrl)),
             ("Delete", lambda: self._emit_selected(self.deleteRequested)),
@@ -672,15 +685,16 @@ class VaultPage(QWidget):
         copy = QShortcut(QKeySequence.StandardKey.Copy, self.table)
         copy.activated.connect(lambda: self._emit_field("password"))
         enter = QShortcut(QKeySequence("Return"), self.table)
-        enter.activated.connect(lambda: self._emit_selected(self.editRequested))
+        enter.activated.connect(self._activate)
         self.search.returnPressed.connect(self._focus_first)
 
     # --- indeling ----------------------------------------------------------
 
     def refresh_icons(self) -> None:
-        """Pictogrammen van het lint opnieuw tekenen in de tekstkleur van het (nieuwe) thema."""
-        for button, icon in self._ribbon_buttons:
-            button.setIcon(look.menu_icon(icon, 22))
+        """Pictogrammen opnieuw tekenen in de tekstkleur van het (nieuwe) thema."""
+        self._lock_button.setIcon(look.menu_icon("lock", 16))
+        for action in self._lock_button.menu().actions():
+            action.setIcon(look.menu_icon("lock"))
 
     def set_detail_position(self, position: str) -> None:
         """Waar de gegevens van het gekozen item staan: right, bottom of hidden."""
@@ -703,8 +717,7 @@ class VaultPage(QWidget):
 
     # --- gegevens ----------------------------------------------------------
 
-    def set_data(self, name: str, path: str, recent: list, groups: list[GroupData], entries: list[EntryData],
-                 keep: str | None = None, group: str | None = None, trash_count: int = 0,
+    def set_data(self, groups: list[GroupData], entries: list[EntryData], keep: str | None = None, group: str | None = None, trash_count: int = 0,
                  tags: list[str] | None = None, used: dict | None = None, sort: str = "name") -> None:
         self._trash_count = trash_count
         self._used = used or {}
@@ -712,7 +725,9 @@ class VaultPage(QWidget):
         self.sort_box.blockSignals(True)
         self.sort_box.setCurrentIndex(max(0, self.sort_box.findData(sort)))
         self.sort_box.blockSignals(False)
-        wanted = self.tag_filter.currentData()
+        wanted = self.__dict__.pop("_restore_tag", None)
+        if wanted is None:
+            wanted = self.tag_filter.currentData()
         self.tag_filter.blockSignals(True)
         self.tag_filter.clear()
         self.tag_filter.addItem(T("Alle labels", "All labels"), "")
@@ -721,9 +736,6 @@ class VaultPage(QWidget):
         self.tag_filter.setCurrentIndex(max(0, self.tag_filter.findData(wanted or "")))
         self.tag_filter.setVisible(bool(tags))
         self.tag_filter.blockSignals(False)
-        self.db_button.setText(f"{name}  ▾")
-        self._current_path = path
-        self._recent = recent
         selected = keep or self.selected_uuid()
         self._entries = entries
         self._groups = groups
@@ -787,13 +799,20 @@ class VaultPage(QWidget):
         keep = keep or self.selected_uuid()
         needle = self.search.text().strip().lower()
         tag = self.tag_filter.currentData() or ""
+        found_groups = []
+        if needle:
+            found_groups = [g for g in self._groups if g.parent is not None and needle in (g.name or "").lower()]
         if needle or tag:
             shown = [e for e in self._entries if needle in " ".join(
                 [e.title, e.username, e.url, e.notes] + e.tags + [f.value for f in e.fields if not f.protected]).lower()]
             if tag:
                 shown = [e for e in shown if tag.lower() in (t.lower() for t in e.tags)]
+            if tag:
+                found_groups = []
             where = T(f"Label '{tag}'", f"Label '{tag}'") if tag and not needle else T("Zoekresultaten", "Search results")
-            self.location.setText(T(f"{where} in alle groepen ({len(shown)})", f"{where} in all groups ({len(shown)})"))
+            counts = T(f"{len(found_groups)} mappen, {len(shown)} items", f"{len(found_groups)} folders, {len(shown)} items") \
+                if found_groups else str(len(shown))
+            self.location.setText(T(f"{where} in alle groepen ({counts})", f"{where} in all groups ({counts})"))
         else:
             shown = [e for e in self._entries if e.group_uuid == self._current_group]
             group = next((g for g in self._groups if g.uuid == self._current_group), None)
@@ -820,6 +839,29 @@ class VaultPage(QWidget):
         self.model.removeRows(0, self.model.rowCount())
         bold = QFont()
         bold.setBold(True)
+        counts = {}
+        for e in self._entries:
+            counts[e.group_uuid] = counts.get(e.group_uuid, 0) + 1
+        folder = look.menu_icon("folder_open", icon_size)
+        for g in found_groups:
+            # een gevonden map: klikken opent de map
+            parent_path = g.path.rsplit(" / ", 1)[0] if " / " in g.path else ""
+            n = counts.get(g.uuid, 0)
+            texts = ("📁  " + g.name if folder.isNull() else g.name,
+                     parent_path.replace(" / ", " › ") if parent_path else T("in Alles", "in All"),
+                     T(f"{n} items", f"{n} items") if n != 1 else T("1 item", "1 item"), g.path.replace(" / ", " › "))
+            row = []
+            for col, value in enumerate(texts):
+                item = QStandardItem(value)
+                item.setData(_GROUP_PREFIX + g.uuid, Qt.ItemDataRole.UserRole)
+                item.setToolTip(T("Klik om deze map te openen", "Click to open this folder"))
+                if col == 0:
+                    item.setData(folder, Qt.ItemDataRole.DecorationRole)
+                    item.setData(g.color, _COLOR_ROLE)
+                    item.setFont(bold)
+                    item.setForeground(QColor(theme.colors()["ACCENT"]))
+                row.append(item)
+            self.model.appendRow(row)
         for e in shown:
             row = []
             state = health.expiry_state(e)
@@ -837,7 +879,7 @@ class VaultPage(QWidget):
                         item.setToolTip(T("Heeft bijlagen", "Has attachments"))
                 row.append(item)
             self.model.appendRow(row)
-        has = bool(shown)
+        has = bool(shown) or bool(found_groups)
         self.table.setVisible(has)
         self.empty.setVisible(not has)
         if not has:
@@ -847,8 +889,10 @@ class VaultPage(QWidget):
                 else T("Deze groep is leeg.", "This group is empty.")))
         if keep:
             self.select(keep)
-        if self.selected_uuid() is None and self.proxy.rowCount():
-            self.table.selectRow(0)
+        if self._selected_value() is None and self.proxy.rowCount():
+            first = next((r for r in range(self.proxy.rowCount())
+                          if not str(self.proxy.index(r, 0).data(Qt.ItemDataRole.UserRole)).startswith(_GROUP_PREFIX)), 0)
+            self.table.selectRow(first)
         self._selection_changed()
 
     def select(self, uid: str) -> None:
@@ -859,13 +903,59 @@ class VaultPage(QWidget):
                 return
 
     def selected_uuid(self) -> str | None:
+        """Het gekozen item (None als er niets of een gevonden map gekozen is)."""
+        value = self._selected_value()
+        return None if value is None or value.startswith(_GROUP_PREFIX) else value
+
+    def _selected_value(self) -> str | None:
         rows = self.table.selectionModel().selectedRows() if self.table.selectionModel() else []
         return rows[0].data(Qt.ItemDataRole.UserRole) if rows else None
+
+    def open_group(self, uid: str) -> None:
+        """Naar een map (bijvoorbeeld uit de zoekresultaten): de zoekopdracht vervalt, de boom klapt open tot de map."""
+        self._current_group = uid
+        self.search.blockSignals(True)
+        self.search.clear()
+        self.search.blockSignals(False)
+        self._fill_tree()
+        self._fill_entries()
+        self.table.setFocus()
+
+    def _clicked(self, index):
+        value = index.data(Qt.ItemDataRole.UserRole) if index.isValid() else None
+        if value and value.startswith(_GROUP_PREFIX):
+            self.open_group(value[len(_GROUP_PREFIX):])
+
+    def _activate(self):
+        """Dubbelklik of Enter: een map openen, of het item bewerken."""
+        value = self._selected_value()
+        if value and value.startswith(_GROUP_PREFIX):
+            self.open_group(value[len(_GROUP_PREFIX):])
+        elif value:
+            self.editRequested.emit(value)
+
+    def save_view(self) -> dict:
+        """Wat er in beeld is (voor het wisselen tussen tabbladen)."""
+        return {"group": self._current_group, "open": set(self._open), "search": self.search.text(),
+                "selected": self.selected_uuid(), "tag": self.tag_filter.currentData() or ""}
+
+    def restore_view(self, view: dict) -> None:
+        self._current_group = view.get("group")
+        self._open = set(view.get("open") or ())
+        self.search.blockSignals(True)
+        self.search.setText(view.get("search") or "")
+        self.search.blockSignals(False)
+        self._restore_tag = view.get("tag") or ""
 
     def clear(self) -> None:
         self.model.removeRows(0, self.model.rowCount())
         self.tree.clear()
+        self.search.blockSignals(True)
         self.search.clear()
+        self.search.blockSignals(False)
+        self.tag_filter.blockSignals(True)
+        self.tag_filter.clear()
+        self.tag_filter.blockSignals(False)
         self._entries, self._groups = [], []
         self._open.clear()             # bij het volgende openen staan alle mappen weer dicht
         self._current_group = None
@@ -920,27 +1010,9 @@ class VaultPage(QWidget):
         if chosen in actions:
             self.groupAction.emit(actions[chosen], uid)
 
-    def _fill_db_menu(self):
-        self.db_menu.clear()
-        here = str(Path(self._current_path)).lower() if self._current_path else ""
-        others = [r for r in self._recent if str(Path(r.path)).lower() != here]
-        others.sort(key=lambda r: not getattr(r, "favorite", False))
-        if not others:
-            none = self.db_menu.addAction(T("Nog geen andere databases geopend", "No other databases opened yet"))
-            none.setEnabled(False)
-        for r in others:
-            action = self.db_menu.addAction(look.menu_icon("star" if getattr(r, "favorite", False) else "key"), Path(r.path).stem)
-            action.setToolTip(r.path)
-            action.triggered.connect(lambda _=False, p=r.path: self.switchRequested.emit(p))
-        self.db_menu.addSeparator()
-        self.db_menu.addAction(look.menu_icon("folder_open"), T("Ander bestand openen…", "Open another file…")).triggered.connect(
-            lambda: self.switchRequested.emit("open"))
-        self.db_menu.addAction(look.menu_icon("add"), T("Nieuwe database maken…", "Create a new database…")).triggered.connect(
-            lambda: self.switchRequested.emit("new"))
-
     def _focus_first(self):
         if self.proxy.rowCount():
-            if self.selected_uuid() is None:
+            if self._selected_value() is None:
                 self.table.selectRow(0)
             self.table.setFocus()
 
@@ -970,6 +1042,8 @@ class VaultPage(QWidget):
         if not index.isValid():
             return
         self.table.selectRow(index.row())
+        if str(index.data(Qt.ItemDataRole.UserRole)).startswith(_GROUP_PREFIX):
+            return
         menu = QMenu(self)
         items = [
             ("person", T("Kopieer gebruikersnaam", "Copy username"), lambda: self._emit_field("username")),
@@ -992,6 +1066,7 @@ class VaultPage(QWidget):
 
 
 _COLOR_ROLE = Qt.ItemDataRole.UserRole + 1
+_GROUP_PREFIX = "group:"   # een gevonden map in de lijst (in plaats van een item-uuid)
 
 
 class _GroupBarDelegate(QStyledItemDelegate):
