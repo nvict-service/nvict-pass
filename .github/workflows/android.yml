@@ -92,7 +92,7 @@ jobs:
           NOTES: ${{ github.event.head_commit.message }}
         run: |
           if [ "$SIGNED" = "true" ]; then
-            gh release create "android-v1.1.${BUILD_NUMBER}" out/*.apk \
+            gh release create "android-v1.1.${BUILD_NUMBER}" out/*.apk out/*.aab \
               --target "${{ github.sha }}" \
               --title "NVict Pass Android 1.1.${BUILD_NUMBER}" \
               --notes "${NOTES:-Handmatige build}"

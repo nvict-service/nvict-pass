@@ -41,22 +41,30 @@ AUTOMATISCH INVULLEN
 • Nieuwe inloggegevens? De app biedt aan ze meteen op te slaan
 • Kies je een item voor een app, dan onthoudt NVict Pass dat voor de volgende keer
 
+PASSKEYS
+• Inloggen zonder wachtwoord: bewaar je passkeys in NVict Pass (Android 14 en hoger)
+• Dezelfde passkeys gebruik je ook op je pc met NVict Pass voor Windows
+
 WACHTWOORDEN BEHEREN
 • Groepen en mappen, ook die je in KeePass hebt gemaakt
 • Titel, gebruikersnaam, wachtwoord, website, notities en extra velden per item
-• Bijlagen uit KeePass bekijken en openen
+• Bijlagen bekijken, toevoegen en verwijderen
+• Labels, vervaldatum en geschiedenis per item; verwijderde items gaan eerst naar de prullenbak
 • Zoeken in alle groepen, kopiëren met één tik; het klembord wordt na 30 seconden (instelbaar) gewist
 • Sterke wachtwoorden maken met de generator, met een meter voor de sterkte
+• Wachtwoordcontrole: zwakke, dubbele en oude wachtwoorden in één overzicht
+• Importeren uit Chrome, Edge, Firefox, Bitwarden en KeePassXC
 • Hoofdwachtwoord wijzigen
 
 OP AL JE APPARATEN
 • Zet je database in OneDrive, Google Drive, Dropbox, Synology Drive of Nextcloud en open hem via die app
 • Gebruik hem ook met NVict Pass voor Windows
-• Meerdere databases (bijvoorbeeld privé en zakelijk), met favorieten op het beginscherm
+• Meerdere databases tegelijk open in tabbladen (bijvoorbeeld privé en zakelijk), met favorieten op het beginscherm
 • Wijzigingen van verschillende apparaten worden vanzelf samengevoegd
 • De laatste 5 versies van je database blijven als reservekopie in de app bewaard
+• Automatische back-up naar een map die je zelf kiest
 
-Beschikbaar in het Nederlands en Engels. Open source onder de GPL-3.0-licentie.
+Beschikbaar in het Nederlands en Engels.
 
 NVict Service uit Sluis helpt particulieren en bedrijven met IT. Meer informatie: www.nvict.nl
 ```
@@ -100,22 +108,30 @@ AUTOFILL
 • New login details? The app offers to save them right away
 • Pick an item for an app once, and NVict Pass remembers it for next time
 
+PASSKEYS
+• Log in without a password: keep your passkeys in NVict Pass (Android 14 and up)
+• Use the same passkeys on your PC with NVict Pass for Windows
+
 MANAGE YOUR PASSWORDS
 • Groups and folders, including the ones you made in KeePass
 • Title, user name, password, website, notes and extra fields for each item
-• View and open attachments from KeePass
+• View, add and remove attachments
+• Tags, expiry date and history for each item; deleted items go to the recycle bin first
 • Search all groups, copy with one tap; the clipboard is cleared after 30 seconds (adjustable)
 • Create strong passwords with the generator, with a strength meter
+• Password check: weak, reused and old passwords in one overview
+• Import from Chrome, Edge, Firefox, Bitwarden and KeePassXC
 • Change your master password
 
 ON ALL YOUR DEVICES
 • Put your database in OneDrive, Google Drive, Dropbox, Synology Drive or Nextcloud and open it through that app
 • Use it with NVict Pass for Windows as well
-• Multiple databases (for example private and business), with favourites on the start screen
+• Multiple databases open at once in tabs (for example private and business), with favourites on the start screen
 • Changes from different devices are merged automatically
 • The last 5 versions of your database are kept in the app as a backup
+• Automatic backup to a folder you choose
 
-Available in English and Dutch. Open source under the GPL-3.0 licence.
+Available in English and Dutch.
 
 NVict Service from Sluis (the Netherlands) helps people and businesses with IT. More information: www.nvict.nl
 ```
@@ -155,7 +171,7 @@ Gebruik altijd een **testdatabase met verzonnen items**, nooit je eigen wachtwoo
 | Privacybeleid | `https://www.nvict.nl/software/NVict_Pass/privacy.html` (bron: `legal/privacy.txt`, pagina `web/privacy.html`; gaat mee met de Windows-release naar de websitemap) |
 | Advertenties | **Nee**, de app bevat geen advertenties |
 | App-toegang | **Alle functionaliteit is beschikbaar zonder speciale toegang** |
-| Doelgroep en content | Leeftijdsgroep **18 en ouder**; app is niet bedoeld voor kinderen |
+| Doelgroep en content | Leeftijdsgroep **13 jaar en ouder** (keuze Neil 17-12-2026, zoals NVict Reader); app is niet bedoeld voor kinderen |
 | Overheidsapp | Nee |
 | Financiële functies | Mijn app biedt geen financiële functies |
 | Gezondheid | Mijn app heeft geen gezondheidsfuncties |

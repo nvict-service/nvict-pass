@@ -251,5 +251,14 @@ Android-app in één repo. Gestart 12-12-2026.
   (`images\nvict_<naam>_banner.png`, klasse `nvict-banner`, regels onderaan `Software-Download.css`) in plaats van het
   logo. Maken: `NVictPython\_website_banners\make_banners.py` (zie LEESMIJ daar). De schermafbeelding in de banner van
   NVict Pass is nagemaakt met voorbeeldgegevens (`src\pass.png`); vervangen door een echte als Neil die heeft.
-- Nog te doen door Neil: naam reserveren in Partner Center, Play Console-app aanmaken, schermafbeeldingen (ook één voor
-  de productpagina), website online zetten.
+- Nog te doen door Neil: naam reserveren in Partner Center, schermafbeeldingen (ook één voor de productpagina),
+  website online zetten.
+- Google Play (17-12-2026): de app "NVict Pass - wachtwoordkluis" (`nl.nvict.pass`) is aangemaakt in de Play Console
+  (gratis, standaardtaal Nederlands). Ingevuld: Nederlandse naam en teksten (concept, uit `PLAY-STORE.md`; de regel
+  "Open source onder de GPL-3.0-licentie" is weggelaten zolang de repo privé is), categorie Tools, contact
+  software@nvict.nl / https://nvict.nl, en alle verklaringen bij App-content (privacybeleid, geen advertenties, geen
+  beperkte toegang, classificatie "alle leeftijden", doelgroep 13 jaar en ouder, geen gegevensverzameling, geen
+  advertentie-ID, handelaarsstatus van toepassing). Nog niet: pictogram, functieafbeelding, schermafbeeldingen
+  (verplicht 9:16, bijvoorbeeld 1080x1920), Engelse vermelding, de keuze bij "Verklaring over AI-items", landen en de
+  eerste AAB. De AAB staat sinds deze dag ook in de release op GitHub (`android-v1.1.N`); de eerste keer zet Neil hem
+  zelf in Testen > Interne test.
