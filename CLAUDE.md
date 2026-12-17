@@ -260,9 +260,9 @@ Android-app in één repo. Gestart 12-12-2026.
   "Open source onder de GPL-3.0-licentie" is weggelaten zolang de repo privé is), categorie Tools, contact
   software@nvict.nl / https://nvict.nl, en alle verklaringen bij App-content (privacybeleid, geen advertenties, geen
   beperkte toegang, classificatie "alle leeftijden", doelgroep 13 jaar en ouder, geen gegevensverzameling, geen
-  advertentie-ID, handelaarsstatus van toepassing). Nog niet: pictogram, functieafbeelding, schermafbeeldingen
-  (verplicht 9:16, bijvoorbeeld 1080x1920), Engelse vermelding, de keuze bij "Verklaring over AI-items", landen en de
-  eerste AAB. De AAB staat sinds deze dag ook in de release op GitHub (`android-v1.1.N`); de eerste keer zet Neil hem
+  advertentie-ID, handelaarsstatus van toepassing). Later die dag ook: pictogram, functieafbeelding NL/EN,
+  vijf schermafbeeldingen per taal (1080x1920) en de Engelse vermelding (en-US). Nog niet: de keuze bij "Verklaring over
+  AI-items" (Neil), landen en de eerste AAB. De AAB staat sinds deze dag ook in de release op GitHub (`android-v1.1.N`); de eerste keer zet Neil hem
   zelf in Testen > Interne test.
 - Schermafbeeldingen Android voor Google Play (17-12-2026): `android/app/src/test/.../ScreenshotTest.kt` (Robolectric,
   twee testdatabases met verzonnen items, de echte schermen via `App(vm)`, venster zelf getekend omdat `captureToImage`
