@@ -1,0 +1,53 @@
+name: Schermafbeeldingen Android
+
+# Maakt de schermafbeeldingen van de Android-app voor Google Play: de echte schermen, gevuld met twee testdatabases
+# (verzonnen items), getekend zonder telefoon (Robolectric). Draait met de hand, of als de test hiervoor wijzigt.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/screenshots-android.yml'
+      - 'android/app/src/test/java/nl/nvict/pass/ScreenshotTest.kt'
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    name: Android-app
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Schermafbeeldingen maken
+        run: |
+          chmod +x gradlew
+          set -o pipefail
+          mkdir -p shots
+          ./gradlew --no-daemon --console=plain :app:testDebugUnitTest --tests '*ScreenshotTest*' "-PshotDir=$PWD/shots" -PshotLang=nl 2>&1 | tee build.log
+          ./gradlew --no-daemon --console=plain :app:testDebugUnitTest --tests '*ScreenshotTest*' "-PshotDir=$PWD/shots" -PshotLang=en 2>&1 | tee -a build.log
+      - name: Fouten melden
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { echo "Schermafbeeldingen Android mislukt:"; echo '```'; grep -E "^e: |error:|FAILED|What went wrong|Exception|Caused by|Could not" build.log | head -60; find app/build/test-results -name '*.xml' -exec grep -h -A12 "<failure\|<error" {} \; | head -80; echo '```'; } > err.md
+          gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@err.md
+      - name: In de repo zetten
+        run: |
+          rm -rf distribution/play-store/schermafbeeldingen
+          mkdir -p distribution/play-store/schermafbeeldingen
+          cp -r shots/nl shots/en distribution/play-store/schermafbeeldingen/
+          git config user.name "Neil Verschoore"
+          git config user.email "250683547+nvict-service@users.noreply.github.com"
+          git add -A distribution/play-store/schermafbeeldingen
+          git diff --cached --quiet || git commit -m "Schermafbeeldingen Android bijgewerkt [skip ci]"
+          git pull --rebase origin "${{ github.ref_name }}"
+          git push origin "HEAD:${{ github.ref_name }}"

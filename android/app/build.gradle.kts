@@ -61,6 +61,12 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
+        // Schermafbeeldingen: gradlew :app:testDebugUnitTest --tests '*ScreenshotTest*' -PshotDir=<map> -PshotLang=nl
+        unitTests.all {
+            it.systemProperty("nvict.shotDir", (project.findProperty("shotDir") as String?).orEmpty())
+            it.systemProperty("nvict.shotLang", (project.findProperty("shotLang") as String?) ?: "nl")
+        }
     }
 }
 
@@ -99,4 +105,10 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // echte org.json in de unittests (anders geeft de Android-stub lege waarden)
     testImplementation("org.json:json:20240303")
+    // Schermafbeeldingen voor Google Play (ScreenshotTest): de echte schermen, getekend zonder telefoon
+    testImplementation("org.robolectric:robolectric:4.16.1")
+    testImplementation("androidx.test.ext:junit:1.2.1")
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
