@@ -13,6 +13,10 @@ Het pakket is niet ondertekend: dat doet de Store na de certificering.
 - Testpakket (versie 1.1.1) op 17-12-2026 door Neil geïnstalleerd met de gewone versie verwijderd: alles werkte,
   ook de koppeling met de browser. Zelf testen: `msix\Testpakket maken.bat` na een build, daarna
   `Output\storetest\Installeren.bat`; `Verwijderen.bat` haalt het pakket en het certificaat weer weg.
+- **Ingediend voor certificering op 17-12-2026** (Submission 1, versie 1.1.1.0): gratis, alle markten, categorie
+  Beveiliging › Persoonlijke beveiliging, leeftijd 3+, vermelding Nederlands en Engels (Engels zelf vertaald, niet
+  nagelezen) met elk de vijf schermafbeeldingen, toelichting bij runFullTrust onder Aanvullende testgegevens.
+  De regel "open source (GPL-3.0)" staat niet in de vermelding zolang de repo privé is.
 - Schermafbeeldingen: `msix/store-screenshots/{nl,en}/`, gemaakt door `tools/make_screenshots.py` (het echte venster
   met een testdatabase vol verzonnen items) in de workflow `Schermafbeeldingen`. Verandert een scherm zichtbaar,
   draai de workflow dan opnieuw.
