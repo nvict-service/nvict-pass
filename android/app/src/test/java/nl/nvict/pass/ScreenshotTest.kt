@@ -147,7 +147,7 @@ class ScreenshotTest {
     /** Schrijft een database (zelfde wachtwoord voor allebei) en geeft het adres. */
     private fun database(name: String, groups: List<G>, loose: List<E> = emptyList()): Uri {
         val now = Instant.now()
-        var db = KeePassDatabase.Ver4x.create(
+        var db: KeePassDatabase = KeePassDatabase.Ver4x.create(
             rootName = name,
             meta = Meta(generator = "NVict Pass", name = name, recycleBinEnabled = false),
             credentials = Credentials.from(EncryptedValue.fromString(PASSWORD)),
