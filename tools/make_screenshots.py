@@ -22,6 +22,9 @@ _tmp = tempfile.mkdtemp(prefix="nvpass-shots-")
 for _name in ("APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME"):
     os.environ[_name] = _tmp
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if sys.platform == "win32":
+    # Zonder zichtbaar venster kent Qt de lettertypen van Windows niet (alle tekst wordt dan een blokje)
+    os.environ.setdefault("QT_QPA_FONTDIR", str(Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"))
 
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QPainter, QPixmap  # noqa: E402
