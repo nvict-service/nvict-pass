@@ -141,8 +141,8 @@ NVict Service from Sluis (the Netherlands) helps people and businesses with IT. 
 | Onderdeel | Bestand / eis |
 |---|---|
 | App-icoon 512×512 | `android/distribution/play-icon-512.png` (gemaakt door `msix/make_icon.py`) |
-| Feature graphic 1024×500 | nog te maken (verplicht) |
-| Telefoonscreenshots | minimaal 2, maximaal 8 |
+| Feature graphic 1024×500 | `functieafbeelding-nl.png` / `functieafbeelding-en.png` (gemaakt door `make_feature_graphic.py`) |
+| Telefoonscreenshots | `schermafbeeldingen/{nl,en}/`, 5 stuks van 1080×1920 (9:16, eis van Google) |
 
 **Screenshots maken:** de app blokkeert schermafbeeldingen (`FLAG_SECURE`), dus een gewone screenshot op de
 telefoon geeft een zwart beeld. Maak ze met een testbuild waarin dat even uit staat, of in de Android-emulator.

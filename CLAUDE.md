@@ -264,3 +264,8 @@ Android-app in één repo. Gestart 12-12-2026.
   (verplicht 9:16, bijvoorbeeld 1080x1920), Engelse vermelding, de keuze bij "Verklaring over AI-items", landen en de
   eerste AAB. De AAB staat sinds deze dag ook in de release op GitHub (`android-v1.1.N`); de eerste keer zet Neil hem
   zelf in Testen > Interne test.
+- Schermafbeeldingen Android voor Google Play (17-12-2026): `android/app/src/test/.../ScreenshotTest.kt` (Robolectric,
+  twee testdatabases met verzonnen items, de echte schermen via `App(vm)`, venster zelf getekend omdat `captureToImage`
+  onder Robolectric blijft wachten) → workflow `Schermafbeeldingen Android` (`screenshots-android.yml`) zet ze in
+  `android/distribution/play-store/schermafbeeldingen/{nl,en}/` (1080x1920). Functieafbeelding:
+  `python android/distribution/play-store/make_feature_graphic.py` (na nieuwe schermafbeeldingen opnieuw draaien).
