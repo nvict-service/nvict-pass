@@ -3,10 +3,9 @@ package nl.nvict.pass
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onRoot
+import android.graphics.Canvas
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.keemobile.kotpass.constants.BasicField
@@ -55,7 +54,7 @@ import java.util.UUID
 class ScreenshotTest {
 
     @get:Rule
-    val rule = createComposeRule()
+    val rule = createAndroidComposeRule<ComponentActivity>()
 
     private val target = System.getProperty("nvict.shotDir").orEmpty()
     private val dutch = System.getProperty("nvict.shotLang", "nl") == "nl"
@@ -169,8 +168,13 @@ class ScreenshotTest {
         rule.runOnUiThread { vm.prepare() }
         rule.setContent { NVictTheme { App(vm, onCopy = { _, _ -> 30 }) } }
         rule.waitForIdle()
-        val bitmap = rule.onRoot().captureToImage().asAndroidBitmap()
-        FileOutputStream(File(out, name)).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        // Zelf tekenen: het venster van Robolectric levert geen schermopname (captureToImage wacht vergeefs)
+        rule.runOnUiThread {
+            val view = rule.activity.window.decorView
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bitmap))
+            FileOutputStream(File(out, name)).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
     }
 
     private fun entryNamed(title: String): UUID =
