@@ -30,7 +30,9 @@ Android-app in één repo. Gestart 12-12-2026.
 - Versie in `version.py` (`APP_VERSION`), wijzigingen in `release_notes.txt` ("Wat is er nieuw in NVict Pass x:",
   u-vorm). `version_info.txt` maakt `_nvict_build`.
 - Updatecontrole (`ui/updates.py`): alleen https van nvict.nl, sha256 van de download; doet niets in de Store-versie.
-- Store: `msix/STORE_INDIENEN.md` (stand, Partner Center, teksten). `msix_identity_name` nog niet gecontroleerd.
+- Store: `msix/STORE_INDIENEN.md` (stand, Partner Center, teksten). Naam gereserveerd en `msix_identity_name`
+  gecontroleerd op 17-12-2026 (Store-ID `9PMB477XZZF3`). Testpakket: `msix\Testpakket maken.bat` (`msix/sign-test.ps1`).
+  Schermafbeeldingen: `tools/make_screenshots.py` → `msix/store-screenshots/{nl,en}/` (workflow `Schermafbeeldingen`).
 - GitHub Actions `windows.yml`: alleen tests + PyInstaller-testbuild als artifact (geen release).
 
 ## Android

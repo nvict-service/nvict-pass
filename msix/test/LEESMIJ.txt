@@ -1,0 +1,12 @@
+NVict Pass - testpakket van de Store-versie
+
+Het pakket voor de Microsoft Store is niet ondertekend (dat doet de Store) en is daarom niet te installeren door
+erop te dubbelklikken. Dit testpakket is hetzelfde programma met een tijdelijke handtekening.
+
+Installeren:  dubbelklik op Installeren.bat (Windows vraagt één keer om beheerdersrechten voor het certificaat).
+Verwijderen:  dubbelklik op Verwijderen.bat (haalt het pakket en het certificaat weer weg).
+
+Let op:
+- Gebruik dit alleen om te testen. Upload naar de Store het gewone bestand Output\NVictPass.msix, niet dit testpakket.
+- Verwijder het testpakket voordat u de echte versie uit de Store installeert.
+- De koppeling met de browser (KeePassXC-Browser) werkt in de Store-versie waarschijnlijk niet; dat is wat hier getest wordt.

@@ -1,0 +1,57 @@
+name: Schermafbeeldingen
+
+# Maakt de schermafbeeldingen van het Windows-programma voor de Microsoft Store en de website: het echte venster,
+# gevuld met een testdatabase (verzonnen items). Draait met de hand, of als het script hiervoor wijzigt.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/screenshots.yml'
+      - 'tools/make_screenshots.py'
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows-programma
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Afhankelijkheden
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Schermafbeeldingen maken
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONIOENCODING: utf-8
+        run: |
+          set -o pipefail
+          python tools/make_screenshots.py shots/nl nl 2>&1 | tee build.log
+          python tools/make_screenshots.py shots/en en 2>&1 | tee -a build.log
+      - name: Fouten melden
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { echo "Schermafbeeldingen mislukt:"; echo '```'; tail -40 build.log; echo '```'; } > err.md
+          gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@err.md
+      - name: In de repo zetten
+        shell: bash
+        run: |
+          rm -rf msix/store-screenshots
+          mkdir -p msix/store-screenshots
+          cp -r shots/nl shots/en msix/store-screenshots/
+          git config user.name "Neil Verschoore"
+          git config user.email "250683547+nvict-service@users.noreply.github.com"
+          git add -A msix/store-screenshots
+          git diff --cached --quiet || git commit -m "Schermafbeeldingen bijgewerkt [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main
