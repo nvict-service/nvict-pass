@@ -220,8 +220,10 @@ Android-app in één repo. Gestart 12-12-2026.
   lijnsymbool (sleutel). Alle NVict-programma's hebben zo'n ring met een eigen kleur en symbool. Bron:
   `msix/make_icon.py` (in elk NVict-project hetzelfde bestand, alleen `APP` verschilt; maakt `favicon.ico`, `logo.png`,
   `msix/logo_1024.png`, Store-tegels, Play-icoon, logo in de app en de Android-vectoren
-  `res/drawable/ic_launcher_foreground.xml` + `ic_launcher_monochrome.xml`); daarna `python msix/make_assets.py`.
-  Tot en met 32 pixels dikkere lijnen. Niet op een toestel of pc bekeken.
+  `res/drawable/ic_launcher_foreground.xml` + `ic_launcher_monochrome.xml`) en draait zelf `msix/make_assets.py`.
+  Tot en met 48 pixels (taakbalk, Startmenu) een dikkere ring en een groter symbool (wens Neil 21-12-2026: op de
+  taakbalk was de sleutel te klein); `favicon.ico` heeft alle formaten (`ICO_ALL`), ook 20/30/36/40 voor schermschaal
+  125-150%. Deze aanpassing staat alleen in de `make_icon.py` van NVict Pass. Niet op een toestel of pc bekeken.
 - Privacyverklaring en disclaimer: `legal/*.txt` (UTF-8 met BOM) → in het programma (Over), de installer en via
   `python web/make_pages.py` op de website. De Android-app linkt naar de webpagina's.
 

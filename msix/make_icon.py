@@ -30,7 +30,7 @@ ICO_ALL = (16, 20, 24, 28, 30, 32, 36, 40, 42, 48, 60, 64, 72, 96, 128, 256)
 ICO_BASIC = (16, 24, 32, 48, 64, 128, 256)
 DENSITIES = {"mdpi": 108, "hdpi": 162, "xhdpi": 216, "xxhdpi": 324, "xxxhdpi": 432}
 STORE_TARGETS = (16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256)
-SMALL = 32                      # t/m dit formaat dikkere lijnen
+SMALL = 48                      # t/m dit formaat (taakbalk, Startmenu) dikkere ring en een groter symbool
 
 
 def _rgb(text):
@@ -146,11 +146,11 @@ def _gear(ctx):
 
 def glyph(ctx, items, small, color=WHITE):
     """Het symbool: witte lijnen, in het midden van de ring."""
-    k = (23 if small else 22) / 24 * G
+    k = (29 if small else 22) / 24 * G      # klein: groter symbool, anders is het op de taakbalk nauwelijks te zien
     for item in items:
         ctx.save()
         ctx.translate(54 - 12 * k, 54 - 12 * k); ctx.scale(k, k)
-        ctx.set_line_width(2.8 if small else 2.1)
+        ctx.set_line_width(2.5 if small else 2.1)
         ctx.set_line_cap(cairo.LINE_CAP_ROUND); ctx.set_line_join(cairo.LINE_JOIN_ROUND)
         ctx.set_source_rgb(*color)
         ctx.new_path()
@@ -383,7 +383,7 @@ def build_auth(root: Path, app):
 def build_pass(root: Path, app):
     render(app, 1024).save(root / "msix" / "logo_1024.png")
     render(app, 512).save(root / "logo.png")
-    save_ico(app, root / "favicon.ico", ICO_BASIC)
+    save_ico(app, root / "favicon.ico", ICO_ALL)
     store_tiles(app, root / "msix" / "store")
     render(app, 512, rounded=False).convert("RGB").save(root / "android" / "distribution" / "play-icon-512.png")
     res = root / "android" / "app" / "src" / "main" / "res" / "drawable"
@@ -391,7 +391,13 @@ def build_pass(root: Path, app):
     (res / "ic_launcher_foreground.xml").write_text(android_vector(app, "NVict Pass"), encoding="utf-8")
     (res / "ic_launcher_monochrome.xml").write_text(android_vector(app, "NVict Pass", monochrome=True),
                                                     encoding="utf-8")
-    print("Draai hierna: python msix/make_assets.py (Store-afbeeldingen uit logo_1024.png)")
+    sys.path.insert(0, str(root / "msix"))
+    import make_assets                     # Store-afbeeldingen uit logo_1024.png
+    make_assets.main()
+    for size in STORE_TARGETS:             # taakbalk en Startmenu: eigen tekening met het grotere symbool
+        small = render(app, size)
+        small.save(root / "msix" / "Assets" / f"Square44x44Logo.targetsize-{size}.png")
+        small.save(root / "msix" / "Assets" / f"Square44x44Logo.targetsize-{size}_altform-unplated.png")
 
 
 def build_reader(root: Path, app):
