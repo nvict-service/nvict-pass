@@ -146,7 +146,8 @@ class InteropTest {
     @Test
     fun groupMovedToRecycleBinTravelsToOtherDevice() {
         var pc = open(resource("windows.kdbx"))
-        val werk = Group(uuid = UUID.randomUUID(), name = "Werk")
+        // Een minuut oud: tijden zijn in hele seconden, dus maken en verplaatsen in dezelfde seconde is niet te onderscheiden
+        val werk = Group(uuid = UUID.randomUUID(), name = "Werk", times = TimeData.create(Instant.now().minusSeconds(60)))
         pc = pc.modifyParentGroup { copy(groups = groups + werk) }
         val start = encode(pc)
         val phone = open(start)
