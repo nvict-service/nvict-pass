@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NVict Pass: ring in de NVict-huisstijl. Gemaakt door make_icon.py; niet met de hand wijzigen. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#0F0F18"
+        android:pathData="M81.3,54 C81.3,69.08 69.08,81.3 54,81.3 C38.92,81.3 26.7,69.08 26.7,54 C26.7,38.92 38.92,26.7 54,26.7 C69.08,26.7 81.3,38.92 81.3,54" />
+    <path
+        android:strokeColor="#1596BA"
+        android:strokeWidth="5.98"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M66.21,31.04 C76.31,36.41 81.71,47.75 79.52,58.98 C77.32,70.21 68.05,78.69 56.67,79.86 C45.29,81.04 34.48,74.64 30.04,64.1 C25.6,53.55 28.57,41.35 37.36,34.02" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M54,58.17 C54,64.53 44.46,64.53 44.46,58.17 C44.46,51.82 54,51.82 54,58.17" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M52.81,54.6 L63.54,43.87 M59.36,48.04 L62.34,51.02 M56.14,51.26 L58.53,53.64" />
+</vector>

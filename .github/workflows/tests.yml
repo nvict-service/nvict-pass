@@ -1,0 +1,40 @@
+name: Tests
+
+on:
+  push:
+    branches: [main, 'test/**']
+    paths-ignore:
+      - '**.md'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q tests
+      - run: pyinstaller --noconfirm NVict_Pass.spec
+      - name: Browserkoppeling starten (rooktest)
+        run: python tests/smoke_browser_host.py dist/NVict_Pass/NVict_Pass_Browser.exe
+
+  android:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v5
+      - run: chmod +x gradlew && ./gradlew --no-daemon --console=plain testDebugUnitTest assembleDebug
