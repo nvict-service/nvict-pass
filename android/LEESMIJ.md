@@ -40,6 +40,8 @@ NVict Pass voor Windows (map `nvict_pass/` in deze repo), KeePass, KeePassXC en 
   In Chrome ook: Instellingen › Automatisch invullen-services › Automatisch invullen via een andere service.
 - Wijzigingen van een ander apparaat worden vóór het opslaan samengevoegd (zoals KeePassXC: per item de nieuwste
   versie; een verplaatsing naar een andere groep reist mee). De laatste 5 versies blijven als reservekopie in de app.
+- **Samenvoegen met ander bestand** (menu): een tweede `.kdbx` (bijvoorbeeld een conflictkopie van de cloud) samenvoegen met de
+  open database, na een overzicht van wat nieuw, gewijzigd en verwijderd is (`Vault.previewMerge`/`merge`, `ui/MergeScreens.kt`).
 - Automatisch vergrendelen voor de hele app (ook het invulscherm) als hij een ingestelde tijd niet in beeld is.
 - Geen internettoestemming, geen schermafbeeldingen (`FLAG_SECURE`), `allowBackup=false`.
 - Nederlands en Engels (volgt de taal van het toestel).

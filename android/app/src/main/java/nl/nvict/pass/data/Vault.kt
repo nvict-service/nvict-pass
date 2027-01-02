@@ -150,6 +150,21 @@ class Secret(val password: String, val keyfile: ByteArray?) {
     }
 }
 
+/** Wat samenvoegen met een ander bestand oplevert; er is dan nog niets gewijzigd (zie [Vault.previewMerge]). */
+class MergePreview internal constructor(
+    internal val other: KeePassDatabase,
+    /** Titels van items die erbij komen, een nieuwere versie (of andere groep) krijgen of uit de lijst verdwijnen. */
+    val added: List<String>,
+    val changed: List<String>,
+    val removed: List<String>,
+    /** Nieuwe groepen (volledig pad). */
+    val groups: List<String>,
+    /** false = geen kopie van deze database maar een andere database. */
+    val sameDatabase: Boolean,
+) {
+    val isEmpty get() = added.isEmpty() && changed.isEmpty() && removed.isEmpty() && groups.isEmpty()
+}
+
 /**
  * De geopende database. Elke wijziging wordt meteen opgeslagen. Vóór het opslaan wordt
  * gekeken of het bestand intussen door een ander apparaat is gewijzigd; dan worden de
@@ -731,6 +746,50 @@ class Vault private constructor(
         if (current != null) Backups.keep(context, uri, current)
         write()
         return merged
+    }
+
+    // ------------------------------------------------------------- samenvoegen met een ander bestand
+
+    /** De database zoals hij nu is: wat hier open staat plus wat een ander apparaat intussen in het bestand heeft gezet. */
+    private fun upToDate(current: ByteArray): KeePassDatabase =
+        if (sha256(current) == fingerprint) db else Merge.merge(db, decodeOther(current)).database
+
+    /**
+     * Bekijken wat samenvoegen met [source] oplevert, zonder iets te wijzigen. Zonder [secret] wordt de sleutel van deze
+     * database geprobeerd; past die niet, dan [WrongKeyException].
+     */
+    fun previewMerge(source: Uri, secret: Secret? = null): MergePreview {
+        val other = decode(Storage.read(context, source), secret?.credentials() ?: diskCredentials)
+        val base = upToDate(Storage.read(context, uri))
+        val old = Vault(context, uri, base, "")
+        val new = Vault(context, uri, Merge.merge(base, other).database, "")
+        val before = old.entries().associateBy { it.uuid }
+        val after = new.entries().associateBy { it.uuid }
+        val groupsBefore = old.groups().map { it.uuid }.toSet()
+        return MergePreview(
+            other = other,
+            added = after.values.filter { it.uuid !in before }.map { it.title },
+            changed = after.values.filter { item ->
+                before[item.uuid]?.let { it.modified != item.modified || it.groupUuid != item.groupUuid } == true
+            }.map { it.title },
+            removed = before.values.filter { it.uuid !in after }.map { it.title },
+            groups = new.groups().filter { it.uuid !in groupsBefore }.map { it.path },
+            sameDatabase = Merge.related(base, other),
+        )
+    }
+
+    /** Het bekeken bestand echt samenvoegen en opslaan; het andere bestand blijft ongemoeid. */
+    fun merge(preview: MergePreview) {
+        val current = Storage.read(context, uri)
+        val previous = db
+        db = Merge.merge(upToDate(current), preview.other).database
+        Backups.keep(context, uri, current)
+        try {
+            write()
+        } catch (e: Exception) {
+            db = previous
+            throw e
+        }
     }
 
     private fun write() {

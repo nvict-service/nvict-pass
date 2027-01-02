@@ -1,4 +1,10 @@
-Wat is er nieuw in NVict Pass 1.3.0:
+Wat is er nieuw in NVict Pass 1.4.0:
+
+- Samenvoegen met een ander bestand: heeft u twee versies van dezelfde database, dan maakt u er weer één van. Kies Importeren › "Samenvoegen met ander bestand". U ziet eerst welke items nieuw, gewijzigd of verwijderd zijn en beslist dan pas. Van een gewijzigd item blijft de oudere versie in de geschiedenis.
+- Heeft uw cloud (bijvoorbeeld Synology Drive, Dropbox of Nextcloud) een tweede versie naast uw database gezet, dan meldt NVict Pass dat boven de lijst en biedt aan om samen te voegen.
+- De link "Bekijken" bij de melding over verlopen wachtwoorden werkt nu.
+
+Eerder in versie 1.3.0:
 
 - Kleine verbeteringen in het programma zelf; aan het gebruik verandert niets.
 

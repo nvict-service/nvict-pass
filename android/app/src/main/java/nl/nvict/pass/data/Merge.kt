@@ -79,6 +79,17 @@ object Merge {
         return entry.copy(history = entry.history + plain)
     }
 
+    /**
+     * Zijn dit twee versies van dezelfde database? Ze hebben dan items of groepen gemeen (ook verwijderde). De hoofdgroep
+     * zegt niets: die is gelijk bij alle databases die NVict Pass voor Windows heeft gemaakt.
+     */
+    fun related(local: KeePassDatabase, remote: KeePassDatabase): Boolean {
+        fun ids(db: KeePassDatabase): Set<UUID> = db.content.group.allEntries().keys + db.content.group.allGroups().keys +
+            db.content.deletedObjects.map { it.id } - db.content.group.uuid
+        val theirs = ids(remote)
+        return theirs.isEmpty() || ids(local).any { it in theirs }
+    }
+
     fun merge(local: KeePassDatabase, remote: KeePassDatabase): Result {
         val deleted = HashMap<UUID, Instant>()
         for (obj in local.content.deletedObjects + remote.content.deletedObjects) {

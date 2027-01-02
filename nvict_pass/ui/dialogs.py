@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 import version
 
 from ..core import cloud, generator, keyfile as keyfilemod, qr, secret_app, strength
-from ..core.vault import CustomField, NewAttachment
+from ..core.vault import CustomField, MergePreview, NewAttachment, composite_key
 from . import attachments as attachmentsmod, look, theme
 from ..core.icons import PICKER_ORDER
 from .i18n import T
@@ -694,6 +694,105 @@ class HealthDialog(QDialog):
         if uid:
             self._on_open(uid)
             self.accept()
+
+
+class MergeDialog(QDialog):
+    """Overzicht vóór het samenvoegen met een ander bestand: wat komt erbij, wat wijzigt, wat verdwijnt."""
+
+    def __init__(self, parent, preview: MergePreview):
+        super().__init__(parent)
+        self.setWindowTitle(T("Samenvoegen", "Merge"))
+        self.setMinimumSize(540, 420)
+        layout = QVBoxLayout(self)
+        head = label(preview.path.name, "subtitle")
+        head.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(head)
+        if not preview.same_database:
+            layout.addWidget(label(T("Dit is geen kopie van deze database, maar een andere database. De items eruit komen erbij.",
+                                     "This is not a copy of this database but a different one. Its items will be added."), "notice"))
+        self.tree = QTreeWidget()
+        self.tree.setHeaderHidden(True)
+        untitled = T("(zonder titel)", "(untitled)")
+        for title, names in (
+            (T("Nieuw in deze database", "New in this database"), preview.added),
+            (T("Nieuwere versie", "Newer version"), preview.changed),
+            (T("Verwijderd in het andere bestand", "Deleted in the other file"), preview.removed),
+            (T("Nieuwe groepen", "New groups"), preview.groups),
+        ):
+            if names:
+                top = QTreeWidgetItem([f"{title} ({len(names)})"])
+                for name in sorted(names, key=str.lower):
+                    top.addChild(QTreeWidgetItem([name or untitled]))
+                self.tree.addTopLevelItem(top)
+        self.tree.expandAll()
+        if preview.empty:
+            self.tree.setVisible(False)
+            layout.addWidget(label(T("✓ Alles uit dit bestand staat al in deze database. Alleen eerdere versies van items "
+                                     "kunnen nog in de geschiedenis bijkomen.",
+                                     "✓ Everything in this file is already in this database. Only earlier versions of items "
+                                     "may still be added to the history.")))
+            layout.addStretch(1)
+        else:
+            layout.addWidget(self.tree, 1)
+        layout.addWidget(label(T("Van een gewijzigd item blijft de oudere versie in de geschiedenis. Vooraf maakt NVict Pass een "
+                                 "reservekopie. Het andere bestand verandert niet.",
+                                 "The older version of a changed item stays in its history. NVict Pass makes a backup copy first. "
+                                 "The other file does not change."), "muted"))
+        layout.addWidget(_buttons(self, T("Samenvoegen", "Merge")))
+
+
+class MergeKeyDialog(QDialog):
+    """Hoofdwachtwoord (en sleutelbestand) van het andere bestand, als dat andere heeft dan deze database."""
+
+    def __init__(self, parent, name: str, error: str = ""):
+        super().__init__(parent)
+        self.setWindowTitle(T("Samenvoegen", "Merge"))
+        self.setMinimumWidth(500)
+        self.composite: bytes | None = None
+        layout = QVBoxLayout(self)
+        intro = label(T(f"{name} heeft een ander hoofdwachtwoord of sleutelbestand dan deze database. "
+                        "Vul de gegevens van dat bestand in.",
+                        f"{name} has a different master password or key file than this database. "
+                        "Enter the details of that file."))
+        intro.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(intro)
+        form = QFormLayout()
+        self.password = PasswordEdit()
+        form.addRow(T("Hoofdwachtwoord", "Master password"), self.password)
+        row = QHBoxLayout()
+        self.keyfile = QLineEdit()
+        self.keyfile.setPlaceholderText(T("Geen sleutelbestand", "No key file"))
+        choose = QPushButton(T("Kiezen…", "Choose…"))
+        choose.setAutoDefault(False)
+        choose.clicked.connect(self._choose)
+        row.addWidget(self.keyfile, 1)
+        row.addWidget(choose)
+        form.addRow(T("Sleutelbestand", "Key file"), row)
+        layout.addLayout(form)
+        self.error = label(error, "error")
+        layout.addWidget(self.error)
+        layout.addWidget(_buttons(self, T("Verder", "Continue")))
+        self.password.setFocus()
+
+    def _choose(self):
+        path, _ = QFileDialog.getOpenFileName(self, T("Sleutelbestand kiezen", "Choose key file"), "",
+                                              T("Sleutelbestanden (*.keyx *.key);;Alle bestanden (*)",
+                                                "Key files (*.keyx *.key);;All files (*)"))
+        if path:
+            self.keyfile.setText(path)
+
+    def accept(self):
+        password, path = self.password.text(), self.keyfile.text().strip()
+        if not password and not path:
+            self.error.setText(T("Vul het hoofdwachtwoord in.", "Enter the master password."))
+            return
+        try:
+            self.composite = composite_key(password, Path(path).read_bytes() if path else None)
+        except OSError:
+            self.error.setText(T("Het sleutelbestand is niet te lezen.", "The key file cannot be read."))
+            return
+        self.password.clear()
+        super().accept()
 
 
 class HistoryDialog(QDialog):

@@ -488,7 +488,8 @@ class Ribbon(QWidget):
             ("trash", "delete", T("Prullenbak", "Recycle bin"), T("Prullenbak…", "Recycle bin…")),
             (None, None, None, None),
             ("import", "file_download", T("Importeren", "Import"),
-             T("Importeren uit CSV (Chrome, Edge, Firefox, Bitwarden…)…", "Import from CSV (Chrome, Edge, Firefox, Bitwarden…)…")),
+             T("Importeren uit CSV of samenvoegen met een ander databasebestand",
+               "Import from CSV or merge with another database file")),
             ("export", "file_upload", T("Exporteren", "Export"), T("Exporteren naar CSV…", "Export to CSV…")),
             (None, None, None, None),
             ("settings", "settings", T("Instellingen", "Settings"), T("Instellingen", "Settings")),
@@ -518,6 +519,16 @@ class Ribbon(QWidget):
                 button.setMenu(menu)
                 button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
                 self._lock_menu = menu
+            elif key == "import":
+                menu = QMenu(button)
+                menu.addAction(T("Importeren uit CSV (Chrome, Edge, Firefox, Bitwarden…)…",
+                                 "Import from CSV (Chrome, Edge, Firefox, Bitwarden…)…")).triggered.connect(
+                    lambda: self.action.emit("import"))
+                menu.addAction(T("Samenvoegen met ander bestand (.kdbx)…", "Merge with another file (.kdbx)…")).triggered.connect(
+                    lambda: self.action.emit("merge"))
+                button.setMenu(menu)
+                button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+                self._import_menu = menu
             else:
                 button.clicked.connect(lambda _=False, k=key: self.action.emit(k))
             rib.addWidget(button)
@@ -532,6 +543,8 @@ class Ribbon(QWidget):
             button.setIcon(look.menu_icon(icon, 22, disabled=True))
         for action in self._lock_menu.actions():
             action.setIcon(look.menu_icon("lock"))
+        for action, icon in zip(self._import_menu.actions(), ("file_download", "call_merge")):
+            action.setIcon(look.menu_icon(icon))
 
     def set_vault_open(self, unlocked: bool, any_unlocked: bool | None = None) -> None:
         """``unlocked``: de database vooraan is open; ``any_unlocked``: er is minstens één database open
@@ -614,9 +627,17 @@ class VaultPage(QWidget):
         mid.setSpacing(4)
         self.notice = label("", "notice")
         self.notice.setTextFormat(Qt.TextFormat.RichText)
+        self.notice.setOpenExternalLinks(False)        # anders komt linkActivated niet
         self.notice.linkActivated.connect(lambda _l: self.menuAction.emit("health"))
         self.notice.setVisible(False)
         mid.addWidget(self.notice)
+        # Naast de database staat een conflictkopie van de cloud: aanbieden om samen te voegen
+        self.copy_notice = label("", "notice")
+        self.copy_notice.setTextFormat(Qt.TextFormat.RichText)
+        self.copy_notice.setOpenExternalLinks(False)
+        self.copy_notice.linkActivated.connect(self.menuAction.emit)
+        self.copy_notice.setVisible(False)
+        mid.addWidget(self.copy_notice)
         bar = QHBoxLayout()
         self.location = label("", "muted", wrap=False)
         bar.addWidget(self.location, 1)
@@ -708,6 +729,19 @@ class VaultPage(QWidget):
         self.search.returnPressed.connect(self._focus_first)
 
     # --- indeling ----------------------------------------------------------
+
+    def set_copies(self, names: list[str]) -> None:
+        """Melding boven de lijst over conflictkopieën naast de database (leeg = geen melding)."""
+        if names:
+            first = html.escape(names[0])
+            more = len(names) - 1
+            extra_nl, extra_en = (f" (en nog {more})", f" (and {more} more)") if more else ("", "")
+            self.copy_notice.setText(T(
+                f"⚠ De cloud heeft een tweede versie van deze database bewaard: {first}{extra_nl}. "
+                "<a href='merge_copy'>Samenvoegen…</a> &nbsp; <a href='hide_copies'>Nu niet</a>",
+                f"⚠ The cloud has kept a second version of this database: {first}{extra_en}. "
+                "<a href='merge_copy'>Merge…</a> &nbsp; <a href='hide_copies'>Not now</a>"))
+        self.copy_notice.setVisible(bool(names))
 
     def refresh_icons(self) -> None:
         """Pictogrammen opnieuw tekenen in de tekstkleur van het (nieuwe) thema (de knoppen staan in het lint)."""

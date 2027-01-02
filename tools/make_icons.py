@@ -59,7 +59,7 @@ print(len(items), "pictogrammen")
 UI = ["devices", "print", "key", "fingerprint", "star", "delete", "health_and_safety", "file_download",
       "file_upload", "extension", "settings", "system_update", "info", "content_copy", "person", "open_in_new",
       "push_pin", "edit", "create_new_folder", "drive_file_move", "palette", "add", "folder_open", "close",
-      "restore", "history", "label", "lock", "qr_code_2"]
+      "restore", "history", "label", "lock", "qr_code_2", "call_merge"]
 ui_file = ROOT / "nvict_pass/ui/ui_icons.py"
 lines = ['# -*- coding: utf-8 -*-', '"""Pictogrammen voor menu\'s en knoppen (Material Icons outlined, Apache-2.0). Gemaakt met',
          'tools/make_icons.py; meerdere paden gescheiden door "|"."""', "", "UI_ICONS: dict[str, str] = {"]

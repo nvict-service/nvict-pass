@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
@@ -151,6 +152,9 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
     var confirmGroupDelete by remember { mutableStateOf<GroupItem?>(null) }
     var coloring by remember { mutableStateOf<GroupItem?>(null) }
     var sorting by remember { mutableStateOf(false) }
+    val mergeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
+        picked?.let(vm::mergeChosen)
+    }
     var tag by rememberSaveable { mutableStateOf("") }
     val look = LocalAppearance.current
     val allTags = remember(state.entries) {
@@ -185,6 +189,7 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
         .sortedBy { it.path.lowercase(Locale.ROOT) }
 
     BackHandler { if (searching) { query = ""; tag = "" } else if (!vm.groupUp()) vm.lockVault() }
+    state.merge?.let { MergeDialogs(vm, it) }
 
     fun copy(value: String, what: String) = copyWithToast(context, onCopy, value, what)
 
@@ -220,6 +225,9 @@ internal fun EntriesScreen(vm: MainViewModel, state: UiState, onCopy: (String, S
                             DropdownMenuItem(text = { Text(T("Nu synchroniseren", "Sync now")) },
                                 leadingIcon = { Icon(Icons.Default.Sync, null) },
                                 onClick = { menu = false; vm.refresh(showResult = true) })
+                            DropdownMenuItem(text = { Text(T("Samenvoegen met ander bestand…", "Merge with another file…")) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.CallMerge, null) },
+                                onClick = { menu = false; mergeLauncher.launch(arrayOf("*/*")) })
                             DropdownMenuItem(text = { Text(T("Instellingen", "Settings")) },
                                 leadingIcon = { Icon(Icons.Default.Settings, null) },
                                 onClick = { menu = false; vm.showSettings() })

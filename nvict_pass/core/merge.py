@@ -356,6 +356,17 @@ def merge_into(local: PyKeePass, remote: PyKeePass) -> MergeResult:
     return result
 
 
+def related(local: PyKeePass, remote: PyKeePass) -> bool:
+    """Zijn dit twee versies van dezelfde database? Ze hebben dan items of groepen gemeen (ook verwijderde).
+
+    De hoofdgroep zegt niets: die is gelijk bij alle databases die deze versie voor Windows heeft gemaakt."""
+    def ids(kp):
+        root = _uuid(_root_group(kp))
+        return (set(_entries(kp)) | set(_groups(kp)) | set(deleted_objects(kp))) - {root}
+    theirs = ids(remote)
+    return not theirs or bool(theirs & ids(local))
+
+
 def _is_inside(candidate, group) -> bool:
     """Is `candidate` de groep zelf of een subgroep ervan? (dan zou verplaatsen een kring maken)"""
     cursor = candidate

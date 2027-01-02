@@ -163,6 +163,34 @@ class SaveResult:
     merge: mergemod.MergeResult | None = None
 
 
+@dataclass
+class MergePreview:
+    """Wat samenvoegen met een ander bestand oplevert; er is dan nog niets gewijzigd (zie Vault.preview_merge)."""
+    path: Path
+    #: titels van items die erbij komen, een nieuwere versie (of andere groep) krijgen of uit de lijst verdwijnen
+    added: list[str]
+    changed: list[str]
+    removed: list[str]
+    #: nieuwe groepen (volledig pad)
+    groups: list[str]
+    #: False = geen kopie van deze database maar een andere database
+    same_database: bool
+    fingerprint: str
+    _data: bytes = field(repr=False, default=b"")
+    _composite: bytes = field(repr=False, default=b"")
+
+    @property
+    def empty(self) -> bool:
+        return not (self.added or self.changed or self.removed or self.groups)
+
+    def unchanged(self) -> bool:
+        """Is het andere bestand nog precies wat er is samengevoegd? (controle vóór het weggooien)"""
+        try:
+            return _digest(self.path.read_bytes()) == self.fingerprint
+        except OSError:
+            return False
+
+
 # ------------------------------------------------------------------ sleutels
 
 def composite_key(password: str, keyfile_bytes: bytes | None = None) -> bytes:
@@ -989,6 +1017,58 @@ class Vault:
                 self.auto_backup_error = ""
             except OSError as exc:
                 self.auto_backup_error = str(exc)  # een mislukte back-up mag opslaan niet tegenhouden
+
+    # --- samenvoegen met een ander bestand ----------------------------------
+
+    def _working_copy(self) -> tuple["Vault", bytes]:
+        """Losse kopie van de database zoals hij nu is (bestand plus wat hier open staat), om op te proberen."""
+        current = self._read_current()
+        if current is None:
+            raise VaultError(f"Het bestand {self.path} bestaat niet (meer).")
+        kp = self._load_other(current)
+        mergemod.merge_into(kp, self._kp)
+        return Vault(self.path, kp, bytes(self._composite), _digest(current)), current
+
+    def preview_merge(self, path: str | Path, composite: bytes | None = None) -> MergePreview:
+        """Bekijken wat samenvoegen met ``path`` oplevert, zonder iets te wijzigen.
+
+        Zonder ``composite`` wordt de sleutel van deze database geprobeerd; past die niet, dan WrongKeyError."""
+        path = Path(path)
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            raise VaultError(f"Het bestand {path.name} is niet te lezen.") from exc
+        composite = composite or bytes(self._composite)
+        other = _load(data, composite)
+        work, _current = self._working_copy()
+        before = {e.uuid: e for e in work.entries()}
+        groups_before = {g.uuid for g in work.groups()}
+        same = mergemod.related(work._kp, other)
+        mergemod.merge_into(work._kp, other)
+        after = {e.uuid: e for e in work.entries()}
+        return MergePreview(
+            path=path,
+            added=[e.title for uid, e in after.items() if uid not in before],
+            changed=[e.title for uid, e in after.items() if uid in before and (
+                e.modified != before[uid].modified or e.group_uuid != before[uid].group_uuid)],
+            removed=[e.title for uid, e in before.items() if uid not in after],
+            groups=[g.path for g in work.groups() if g.uuid not in groups_before],
+            same_database=same, fingerprint=_digest(data), _data=data, _composite=composite)
+
+    def merge_file(self, preview: MergePreview) -> MergePreview:
+        """Het bekeken bestand echt samenvoegen en opslaan; het andere bestand zelf blijft ongemoeid.
+
+        Lukt het opslaan niet, dan blijft de database zoals hij was. De vorige versie staat bij de reservekopieën."""
+        other = _load(preview._data, preview._composite)
+        work, current = self._working_copy()
+        mergemod.merge_into(work._kp, other)
+        previous, self._kp = self._kp, work._kp
+        try:
+            self._write(current)
+        except Exception:
+            self._kp = previous
+            raise
+        return preview
 
     def change_master_key(self, new_composite: bytes) -> None:
         """Nieuw hoofdwachtwoord en/of sleutelbestand instellen."""

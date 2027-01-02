@@ -8,14 +8,14 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
+from PySide6.QtCore import QEvent, QFile, QPoint, Qt, QTimer
 from PySide6.QtGui import QCursor, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QHBoxLayout, QInputDialog, QMainWindow, QMenu, QMessageBox, QStackedWidget,
     QSystemTrayIcon, QTabBar, QToolButton, QVBoxLayout, QWidget,
 )
 
-from ..core import hello, secret_app
+from ..core import conflicts, hello, secret_app
 from ..core import keyfile as keyfilemod
 from ..core.settings import Settings
 from ..core.vault import MasterKeyChangedElsewhere, NotADatabaseError, Vault, VaultError, WrongKeyError, composite_key
@@ -49,6 +49,9 @@ class DbTab:
     vault: Vault | None = None
     #: wat er in beeld was (groep, opengeklapte mappen, zoekopdracht), voor het terugwisselen
     view: dict = field(default_factory=dict)
+    #: conflictkopieën van de cloud naast dit bestand, en welke de gebruiker nu niet wil samenvoegen
+    copies: list[Path] = field(default_factory=list)
+    ignored_copies: set[Path] = field(default_factory=set)
 
 
 class MainWindow(QMainWindow):
@@ -58,6 +61,7 @@ class MainWindow(QMainWindow):
         self.tabs: list[DbTab] = []
         self._shown_tab: DbTab | None = None
         self._qr_dialog = None
+        self._merge_dialog = None
         look.set_look(settings, self._custom_icon)
         _clear_temp_attachments()  # resten van een afgebroken sessie
         self.hello_available = False
@@ -432,6 +436,7 @@ class MainWindow(QMainWindow):
         self.vault_page.detail.can_share = secret_app.program() is not None
         self.vault_page.set_data(vault.groups(), vault.entries(), select, group, len(vault.trash()),
                                  tags=vault.tags(), used=self.settings.used_at, sort=self.settings.sort)
+        self._show_copies()
         self._update_tab(self.tab)
         if self.stack.currentWidget() is self.settings_page:
             return
@@ -608,6 +613,7 @@ class MainWindow(QMainWindow):
         vault.auto_backup_dir = Path(self.settings.auto_backup_dir) if self.settings.auto_backup_dir else None
         tab.path = str(vault.path)
         self.settings.remember(tab.path, keyfile=keyfile_path or "", use_hello=use_hello)
+        tab.copies = conflicts.find_copies(tab.path)
         self._update_tab(tab)
         self._save_tabs()
         if tab is self.tab:
@@ -687,6 +693,8 @@ class MainWindow(QMainWindow):
         self.clipboard.clear()
         if self._qr_dialog is not None:
             self._qr_dialog.reject()   # een getoonde QR-code verdwijnt bij het vergrendelen
+        if self._merge_dialog is not None:
+            self._merge_dialog.reject()
         if self.unlocked_vaults():
             return
         self.autolock_timer.stop()
@@ -940,6 +948,8 @@ class MainWindow(QMainWindow):
         """Wijzigingen van een ander apparaat ophalen, voor elke open database."""
         if self._busy:
             return
+        if self.vault is not None:
+            self._find_copies(self.tab)
         for tab in self.tabs:
             vault = tab.vault
             if vault is None or vault.locked:
@@ -964,6 +974,118 @@ class MainWindow(QMainWindow):
                     self.statusBar().showMessage(T(f"Bijwerken niet gelukt: {exc}", f"Update failed: {exc}"), 6000)
 
             self._run(vault.refresh, on_done=done, on_error=failed)
+
+    # ------------------------------------------------------------------ samenvoegen met een ander bestand
+
+    def _find_copies(self, tab: DbTab) -> None:
+        """Kijken of de cloud een conflictkopie naast deze database heeft gezet."""
+        copies = conflicts.find_copies(tab.path)
+        if copies != tab.copies:
+            tab.copies = copies
+            self._show_copies()
+
+    def _show_copies(self) -> None:
+        tab = self.tab
+        names = [p.name for p in tab.copies if p not in tab.ignored_copies] if tab is not None else []
+        self.vault_page.set_copies(names)
+
+    def _merge_file(self, path: Path | None = None):
+        tab, vault = self.tab, self.vault
+        if vault is None or self._busy:
+            return
+        if path is None:
+            chosen, _ = QFileDialog.getOpenFileName(
+                self, T("Samenvoegen met ander bestand", "Merge with another file"), str(Path(tab.path).parent),
+                T("Databases (*.kdbx);;Alle bestanden (*)", "Databases (*.kdbx);;All files (*)"))
+            if not chosen or vault.locked:
+                return
+            path = Path(chosen)
+        try:
+            same = path.samefile(tab.path)
+        except OSError:
+            same = False
+        if same:
+            QMessageBox.information(self, T("Samenvoegen", "Merge"), T(
+                "Dit is de database die nu open is. Kies het andere bestand.",
+                "This is the database that is open now. Choose the other file."))
+            return
+        self._preview_merge(tab, vault, path)
+
+    def _preview_merge(self, tab: DbTab, vault: Vault, path: Path, composite: bytes | None = None):
+        def done(preview):
+            self.statusBar().clearMessage()
+            # pas na het afronden van deze taak: wachtende taken lopen door terwijl het venster open is
+            QTimer.singleShot(0, lambda: self._confirm_merge(tab, vault, preview))
+
+        def failed(exc):
+            self.statusBar().clearMessage()
+            if isinstance(exc, WrongKeyError):
+                QTimer.singleShot(0, lambda: self._ask_merge_key(tab, vault, path, retry=composite is not None))
+            else:
+                self._show_error(exc)
+
+        self._run(vault.preview_merge, path, composite, on_done=done, on_error=failed,
+                  busy_text=T("Bestanden vergelijken…", "Comparing files…"))
+
+    def _merge_exec(self, dialog) -> bool:
+        """Venster tonen dat bij het vergrendelen vanzelf sluit."""
+        self._merge_dialog = dialog
+        try:
+            return bool(dialog.exec())
+        finally:
+            self._merge_dialog = None
+
+    def _ask_merge_key(self, tab: DbTab, vault: Vault, path: Path, retry: bool):
+        if tab.vault is not vault or vault.locked:
+            return
+        dialog = dialogs.MergeKeyDialog(self, path.name, T(
+            "Het hoofdwachtwoord of het sleutelbestand klopt niet.",
+            "The master password or key file is not correct.") if retry else "")
+        if self._merge_exec(dialog) and not vault.locked:
+            self._preview_merge(tab, vault, path, dialog.composite)
+
+    def _confirm_merge(self, tab: DbTab, vault: Vault, preview):
+        if tab.vault is not vault or vault.locked:
+            return
+        if not self._merge_exec(dialogs.MergeDialog(self, preview)) or vault.locked:
+            return
+
+        def done(_preview):
+            if tab is self.tab and tab.vault is vault:
+                self._show_vault()
+            self.statusBar().showMessage(T(
+                f"Samengevoegd: {len(preview.added)} nieuw, {len(preview.changed)} gewijzigd, {len(preview.removed)} verwijderd.",
+                f"Merged: {len(preview.added)} new, {len(preview.changed)} changed, {len(preview.removed)} deleted."), 10000)
+            if conflicts.is_copy_name(Path(tab.path).name, preview.path.name) or preview.path in tab.copies:
+                QTimer.singleShot(0, lambda: self._offer_trash(tab, preview))
+
+        self._run(vault.merge_file, preview, on_done=done, busy_text=T("Samenvoegen…", "Merging…"))
+
+    def _offer_trash(self, tab: DbTab, preview):
+        """Na het samenvoegen is de conflictkopie niet meer nodig: aanbieden om hem weg te gooien."""
+        title = T("Samenvoegen", "Merge")
+        answer = QMessageBox.question(self, title, T(
+            f"Alles uit {preview.path.name} staat nu in deze database.\n\nDat bestand naar de Prullenbak van Windows verplaatsen?",
+            f"Everything from {preview.path.name} is now in this database.\n\nMove that file to the Windows Recycle Bin?"))
+        if answer != QMessageBox.StandardButton.Yes:
+            tab.ignored_copies.add(preview.path)
+        elif not preview.unchanged():
+            QMessageBox.warning(self, title, T(
+                "Het bestand is intussen gewijzigd en blijft daarom staan. Voeg het nog een keer samen.",
+                "The file has changed in the meantime, so it was left in place. Merge it once more."))
+        else:
+            self.close_tab(self._find_tab(str(preview.path)))
+            if QFile(str(preview.path)).moveToTrash():
+                self.settings.forget(str(preview.path))
+            else:
+                tab.ignored_copies.add(preview.path)
+                QMessageBox.warning(self, title, T(
+                    f"Verplaatsen naar de Prullenbak is niet gelukt (op een netwerkmap kan dat niet altijd). "
+                    f"Verwijder het bestand zelf:\n{preview.path}",
+                    f"Moving to the Recycle Bin failed (this is not always possible on a network folder). "
+                    f"Delete the file yourself:\n{preview.path}"))
+        tab.copies = conflicts.find_copies(tab.path)
+        self._show_copies()
 
     def _saved_message(self, outcome=None):
         if self.vault is not None and self.vault.auto_backup_error:
@@ -1416,6 +1538,15 @@ class MainWindow(QMainWindow):
             self.vault_page.new_group()
         elif key == "trash":
             self._trash()
+        elif key == "merge":
+            self._merge_file()
+        elif key == "merge_copy":
+            waiting = [p for p in self.tab.copies if p not in self.tab.ignored_copies]
+            if waiting:
+                self._merge_file(waiting[0])
+        elif key == "hide_copies":
+            self.tab.ignored_copies.update(self.tab.copies)
+            self._show_copies()
         elif key == "health":
             self._health()
         elif key == "import":

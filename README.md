@@ -14,6 +14,7 @@ Downloaden: [nvict.nl](https://www.nvict.nl/nvict-pass.html) of Google Play en d
 - **Wachtwoordcontrole** (zwak, dubbel, oud, verlopen), **automatische back-up** naar een eigen map, **importeren/exporteren** (CSV) en **woordenzinnen**.
 - **Invullen:** op Android via de invuldienst (apps en Chrome), op Windows via de browserextensie KeePassXC-Browser.
 - **Delen tussen apparaten:** zet de database in OneDrive, Google Drive, Dropbox, Synology Drive, Nextcloud of een netwerkmap. Wijzigingen van verschillende apparaten worden automatisch samengevoegd (zoals KeePassXC: per item de nieuwste versie, verwijderingen reizen mee).
+- **Samenvoegen met een ander bestand:** bijvoorbeeld een conflictkopie van de cloud, met eerst een overzicht van de verschillen. Op Windows wordt zo'n kopie vanzelf herkend.
 
 ## Mappen
 

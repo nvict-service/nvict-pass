@@ -21,6 +21,7 @@ import nl.nvict.pass.data.HistoryVersion
 import nl.nvict.pass.data.Transfer
 import nl.nvict.pass.data.GroupItem
 import nl.nvict.pass.data.KeyChangedElsewhereException
+import nl.nvict.pass.data.MergePreview
 import nl.nvict.pass.data.Keyfile
 import nl.nvict.pass.data.NotADatabaseException
 import nl.nvict.pass.data.Prefs
@@ -56,6 +57,17 @@ sealed class Screen {
 /** Een database als tabblad bovenaan; [unlocked] = nu open. */
 data class DbTab(val uri: String, val name: String, val unlocked: Boolean)
 
+/** Samenvoegen met een ander bestand: eerst zo nodig het wachtwoord van dat bestand ([askKey]), dan het overzicht ([preview]). */
+data class MergeState(
+    val source: Uri,
+    val name: String,
+    val askKey: Boolean = false,
+    val keyfile: Uri? = null,
+    val keyfileName: String = "",
+    val error: String = "",
+    val preview: MergePreview? = null,
+)
+
 data class UiState(
     val screen: Screen = Screen.Start,
     /** Databases als tabbladen; [vaultUri] is het tabblad vooraan. */
@@ -83,6 +95,8 @@ data class UiState(
     val usedAt: Map<String, Long> = emptyMap(),
     /** Eerdere versies van het item in [Screen.History]. */
     val history: List<HistoryVersion> = emptyList(),
+    /** Bezig met samenvoegen met een ander bestand; null = nee. */
+    val merge: MergeState? = null,
 )
 
 /** Grootste bijlage die je kunt toevoegen (gelijk aan Windows). */
@@ -151,7 +165,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (old.isNotEmpty() && old != uri) groupByTab[old] = _state.value.currentGroup
         prefs.activeTab = uri
         Session.setActive(uri)
-        update { copy(vaultUri = uri, currentGroup = groupByTab[uri]) }
+        update { copy(vaultUri = uri, currentGroup = groupByTab[uri], merge = null) }
         val open = Session.get(uri)
         if (open != null) showOpened(open) else showUnlock(uri)
     }
@@ -210,7 +224,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------- navigatie
 
-    fun showStart() = update { copy(screen = Screen.Start, recent = prefs.recent(), error = "") }
+    fun showStart() = update { copy(screen = Screen.Start, recent = prefs.recent(), error = "", merge = null) }
 
     fun showCreate() = update { copy(screen = Screen.Create, error = "") }
 
@@ -259,6 +273,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             copy(
                 screen = Screen.Unlock(uri),
                 error = "",
+                merge = null,
                 unlockKeyfile = recent?.keyfileUri ?: "",
                 unlockKeyfileName = recent?.keyfileUri?.takeIf { it.isNotEmpty() }
                     ?.let { Vault.displayName(context, Uri.parse(it)) } ?: "",
@@ -786,6 +801,79 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         update {
             copy(error = T("Het hoofdwachtwoord van deze database is op een ander apparaat gewijzigd. Ontgrendel met het nieuwe wachtwoord.",
                 "The master password of this database was changed on another device. Unlock with the new password."))
+        }
+    }
+
+    // ------------------------------------------------------------- samenvoegen met een ander bestand
+
+    fun mergeChosen(source: Uri) {
+        if (vault == null) return
+        if (source.toString() == _state.value.vaultUri) {
+            update { copy(message = T("Dit is de database die nu open is. Kies het andere bestand.",
+                "This is the database that is open now. Choose the other file.")) }
+            return
+        }
+        update { copy(merge = MergeState(source, Vault.displayName(context, source))) }
+        previewMerge(null)
+    }
+
+    fun mergeKeyfileChosen(keyfile: Uri?) = update {
+        copy(merge = merge?.copy(keyfile = keyfile, keyfileName = keyfile?.let { Vault.displayName(context, it) } ?: ""))
+    }
+
+    fun mergeWithPassword(password: String) {
+        val merge = _state.value.merge ?: return
+        if (password.isEmpty() && merge.keyfile == null) {
+            update { copy(merge = merge.copy(error = T("Vul het hoofdwachtwoord in.", "Enter the master password."))) }
+            return
+        }
+        previewMerge(password)
+    }
+
+    fun cancelMerge() = update { copy(merge = null) }
+
+    /** [password] null = met de sleutel van deze database proberen. */
+    private fun previewMerge(password: String?) {
+        val v = vault ?: return
+        val request = _state.value.merge?.copy(askKey = false, error = "") ?: return
+        update { copy(merge = request) }
+        runBusy(T("Bestanden vergelijken…", "Comparing files…")) {
+            try {
+                val secret = password?.let { Secret(it, request.keyfile?.let { file -> Storage.read(context, file) }) }
+                val preview = v.previewMerge(request.source, secret)
+                // Intussen vergrendeld of geannuleerd: niets meer tonen
+                update { if (merge === request) copy(merge = request.copy(preview = preview)) else this }
+            } catch (e: WrongKeyException) {
+                val error = if (password == null) "" else T("Het hoofdwachtwoord of het sleutelbestand klopt niet.",
+                    "The master password or key file is not correct.")
+                update { if (merge === request) copy(merge = request.copy(askKey = true, error = error)) else this }
+            } catch (e: NotADatabaseException) {
+                update { copy(merge = null, message = T("Dit bestand is geen KeePass-database of het is beschadigd.",
+                    "This file is not a KeePass database or it is damaged.")) }
+            } catch (e: Exception) {
+                update { copy(merge = null) }
+                throw e
+            }
+        }
+    }
+
+    fun confirmMerge() {
+        val v = vault ?: return
+        val request = _state.value.merge ?: return
+        val preview = request.preview ?: return
+        update { copy(merge = null) }
+        runBusy(T("Samenvoegen…", "Merging…")) {
+            v.merge(preview)
+            withContext(Dispatchers.Main) {
+                refreshLists(v)
+                update {
+                    copy(message = T(
+                        "Samengevoegd: ${preview.added.size} nieuw, ${preview.changed.size} gewijzigd, ${preview.removed.size} verwijderd. " +
+                            "${request.name} is niet meer nodig; dat bestand kun je zelf verwijderen.",
+                        "Merged: ${preview.added.size} new, ${preview.changed.size} changed, ${preview.removed.size} deleted. " +
+                            "${request.name} is no longer needed; you can delete that file yourself."))
+                }
+            }
         }
     }
 
